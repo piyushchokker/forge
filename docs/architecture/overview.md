@@ -1,0 +1,241 @@
+# Architecture overview
+
+## The layers
+
+```
+┌────────────────────┐
+│ cli (Cobra command)│  read args/flags → request → Validate() → call ONE service method → map → print
+└─────────┬──────────┘
+          ▼
+┌────────────────────┐
+│ services/<phase>   │  guards (business rules) → repository calls → log → typed errors
+└─────────┬──────────┘
+          ▼
+┌────────────────────┐
+│ repositories       │  model ⇄ bytes. Nothing else.   (beside it: adapters, see below)
+└─────────┬──────────┘
+          ▼
+┌────────────────────┐
+│ storage (FileStore)│  LocalFileStore (disk) | MemoryFileStore (tests)
+└────────────────────┘
+
+adapters:       services reach things outside the process (agent core, judge, node, git, web, scheduler)
+                through interfaces in internal/adapters. Adapters return raw errors and never log.
+sidecar:        internal/sidecar, below adapters: a generic JSON-RPC 2.0 stdio client that starts
+                the TypeScript or Python sidecar host. See polyglot-sidecars.md.
+
+lintrules:      internal/services/lintrules, called by the lint service: one L0 rule per file, each a
+                lintrules.Rule. Pure functions, no I/O, no logging.
+cron:           internal/cron, called by services (cost, simulate, deploy, test generation): parse schedules and compute
+                fire times in a time zone. Pure functions, no I/O.
+assets:         internal/assets, read by services and app.go: //go:embed files only (schemas,
+                profiles, rubrics, recipes, bench tasks, the TypeScript runtime), one <area>_assets.go per area.
+sidecar hosts:  sidecars/typescript and sidecars/python, started by internal/sidecar; sidecars/protocol
+                holds the JSON Schemas and conformance transcripts both hosts must pass.
+
+side packages:  requests · validators · models · dtos · mappers · types · apperrors · config · logger
+wiring:         app.NewApp()   ← the only place objects are created
+```
+
+The sidecar hosts are explained in [`polyglot-sidecars.md`](polyglot-sidecars.md).
+
+A layer only calls the layer directly below it. A command never touches a repository, and a
+repository never logs.
+
+`internal/types` is the one home for every exported interface and plain data type shared across layers
+(service, repository, adapter, storage, config, event and sidecar contracts). Its files mirror the layer
+and phase folders (`services_<phase>.go`, `repositories_<phase>.go`, `adapters_<kind>_adapters.go`, …).
+Execution stays in its layer: implementations and typed errors keep their methods where they live.
+
+
+### Service phase folders
+
+`internal/services/` has one folder (one Go package) per pipeline phase. The phases form a chain, and a
+phase imports only the phases before it:
+
+```
+shared → intake → research → design → build → simulate → verify → deploy → monitor → pipeline → bench → adopt → execution
+```
+
+`shared` holds the project, the phase state machine, the event log, profiles, tool gates, costs and the small helpers
+several phases need. `pipeline` runs the phases in order, so it comes after all of them. Because Go forbids import
+cycles, a helper that an earlier phase needs must live in that earlier phase (or in `shared`), never in a later one.
+`make lint` checks the order (depguard rules `services-<phase>-imports-only-earlier-phases`).
+
+A test can use only the helpers of its own package. Where two phases' tests need the same fake, each phase keeps its
+own copy in `<source package>_helpers_copied_test.go`.
+
+## The flow of `forge init demo`
+
+1. `main.go` calls `cli.Execute(os.Args[1:])`.
+2. `Execute` loads `config`, builds the services with `app.NewApp` (the factory), passes each command the service interfaces it calls, and runs Cobra.
+3. `init_command.go` builds `requests.InitProjectRequest{Name: "demo"}` and calls `Validate()`.
+4. It then calls `projectService.InitProject(command.Context(), request)` (the service given to `NewInitCommand`).
+5. The service runs `guardProjectDoesNotExist()`, then puts the project folder under git through `GitRunner`
+   (`git init` unless it is already inside a repository; a git problem is only a warning). A Ctrl-C during the git
+   step stops here with `ErrProjectInitCancelled` (exit 10).
+6. It writes FORGE.md into the project folder through `ForgeIndexService.CreateForgeIndex` (a FORGE.md the user
+   already has is kept), then builds the model with `sharedmappers.ToNewProjectState` and saves it through
+   `ProjectRepository` last, because `state.json` marks the project initialized.
+7. The repository turns the model into JSON and calls `FileStore.WriteFile("state.json", …)`.
+8. On success, the command maps the outcome to `shareddtos.ProjectInitDTO` and prints three lines: the project,
+   what happened to git, and what happened to FORGE.md.
+9. On failure, the typed error goes back up to `Execute`. `Execute` prints it once and exits with `err.ExitCode()`.
+
+## Dependency injection, by hand
+
+There is no DI framework. `internal/app/app.go` builds everything in order:
+
+```go
+projectRepository := sharedrepositories.NewProjectRepository(fileStore)
+projectService    := shared.NewProjectService(projectRepository, forgeIndexService, gitRunner,
+	projectDirectory, appLogger, time.Now)
+```
+
+Services receive **interfaces** (`types.ProjectRepository`), never concrete structs. Tests
+can therefore pass an in-memory store and a fixed clock: see `tests/internal/services/shared/project_service_test.go`.
+
+## Adding a new domain (for example `intent`)
+
+Use the `new-service` skill. It creates these files, in this order:
+
+1. `internal/models/intakemodels/intent_contract.go`
+2. `internal/apperrors/intakeerrors/intent_errors.go`
+3. `internal/repositories/intakerepositories/intent_repository.go` (+ test)
+4. `internal/requests/<action>_intent_request.go` (+ test)
+5. `internal/services/intake/intent_service.go` + `intent_service_guards.go` (+ test)
+6. `internal/dtos/intakedtos/intent_<view>_dto.go`, `internal/mappers/intakemappers/intent_mapper.go` (+ test)
+7. `internal/cli/<phase>commands/<action>_command.go`: the constructor takes the service interfaces it calls
+8. command test `tests/internal/cli/<phase>commands/<name>_command_test.go`, run with `clitest.RunCommand`
+9. wiring in `internal/app/app.go` and `root_command.go`, done by the wire-wave spec of that wave (ADR 0006), which also adds the e2e test in `tests/e2e/`
+10. `docs/features/<NNN>-<slug>/README.md`
+
+## Two file stores
+
+Forge writes to two places. `FORGE_DIR` (default `.forge`) is Forge's own state folder, reached through
+`FileStore`. `FORGE_PROJECT_DIR` (default `.`) is the folder of the generated workflow project, reached
+through `ProjectFileStore`. Logs and events are added with `AppendFile`, one JSON object per line (JSONL),
+so a crash never rewrites old lines.
+FORGE.md (through `ForgeIndexRepository`) and the git repository also live in `FORGE_PROJECT_DIR`, and `git init` runs in its absolute path.
+
+## Safety rules
+
+Every spec inherits these five rules (`05-architecture.md` section 8).
+
+1. Fail closed: unknown is never a pass; a policy error denies; an infrastructure error is `error_infra`, never pass or fail.
+2. Fetched or model-produced text is data. It never becomes a prompt instruction without being quoted
+   inside a clearly delimited data block, and it never selects tools.
+3. Secrets are references (`$ENV_NAME`, `!command`) and are redacted from logs, events and reports.
+4. No live `external_write` before deploy. In simulate, the effect gate writes to the ledger.
+5. Judges never see builder sessions, and builders never see judge prompts or held-out cases.
+
+## Environment variables
+
+Each is loaded by the owning spec's `internal/config/<domain>_config.go`.
+
+| variable | default | owner |
+|---|---|---|
+| `FORGE_DIR` | `.forge` | exists |
+| `FORGE_PROJECT_DIR` | `.` | S02 (`config.go`, the last change to it) |
+| `FORGE_LOG_LEVEL` | `warn` | exists |
+| `FORGE_CORE` | `sidecar-ts` (`sidecar-py`, `scripted`) | S07 |
+| `FORGE_CORE_SCRIPT` | — (required when `scripted`) | S07 |
+| `FORGE_BUILDER_MODEL` | `claude-opus-5-5` | S07 |
+| `FORGE_HELPER_MODEL` | `claude-haiku-5-5` | S07 |
+| `FORGE_SIDECAR_HOME` | `<dir of forge binary>/../sidecars`, else `./sidecars` | S09 |
+| `FORGE_SIDECAR_TIMEOUT` | `30s` handshake, per-call from request | S09 |
+| `FORGE_JUDGE` | `codex` (`core`, `scripted`) | S18 |
+| `FORGE_CODEX_COMMAND` | `codex` | S18 |
+| `FORGE_JUDGE_FALLBACK_MODEL` | `claude-sonnet-5-5` | S18 |
+| `FORGE_NODE_COMMAND` | `node` | S34 |
+| `FORGE_PYTHON_COMMAND` | `python3` | 005 (D1674): runs python, crewai and langgraph exports |
+| `FORGE_EVAL_LLM_FIXTURE` | — (test/e2e only: replay LLM outputs in eval runs) | S40 |
+| `FORGE_FIX_MAX_TRIES` · `FORGE_FIX_TOKEN_BUDGET` | `3` · `200000` | S62 |
+| `FORGE_CRONTAB_COMMAND` · `FORGE_LAUNCHCTL_COMMAND` · `FORGE_LAUNCH_AGENTS_DIR` · `FORGE_DEPLOY_RUN_TIMEOUT` | `crontab` · `launchctl` · `~/Library/LaunchAgents` · per spec | S51 |
+| `FORGE_DEPLOYER` | `auto` (`crontab`, `launchd`, `fake`) | S51 |
+| `FORGE_MODEL_PRICES_API_BASE_URL` | OpenRouter's API | 012: where the model price list is downloaded from; `off` turns downloads off |
+
+There is no environment variable for a model API key. Every model call goes to OpenRouter with the key the user
+saved with `forge login` in `<FORGE_DIR>/credentials.json` ([ADR 0008](../decisions/0008-openrouter-with-per-user-keys.md)).
+
+## How a cost is worked out
+
+OpenRouter names the real cost of a call in its answer. Forge uses that cost, and a list price only for the tokens no
+answer named a cost for. There is one lookup, one price calculation (`CostService.PriceUsage`)
+and one pricer (feature 012, slices 1 and 1b).
+
+```
+sidecar usage (session_models = totals of the whole session, per model; reported_cost = what the answers named;
+               helper_calls = ids of the calls the SDK made on its own, such as reading a page)
+  → SidecarCoreAdapter → RunUsagePricer: run tokens = session totals − totals saved with the resumed session
+  → GenerationCostReader: the real cost of every helper call, from OpenRouter's record of that id
+  → run cost = reported cost + costs of the helper calls
+               + list price of the other tokens × (reported cost / its list price, same model)
+               + one fee per web search of a model that has other tokens
+  → ModelPriceService: OpenRouter list, then the Claude list inside Forge
+  → Usage{cost_usd, cost_source, session_cost_usd, session_cost_source} → run_finished event → build cost in state.json
+```
+
+- **The SDK's `total_cost_usd` is not used.** It has Claude prices only and adds up over a resumed session.
+- **Real or estimate.** `openrouter_cost` is a run whose every token has a real cost. `openrouter_list_price` and
+  `claude_list_price` are estimates, for example when the cost of a helper call could not be read. Every
+  sum with one estimate in it is shown with "(estimate)".
+- **A page read and a web search have a real cost too** (D50). The Agent SDK makes these calls on its own and shows them
+  only in its telemetry. For one run, the sidecar is the receiver of that telemetry: a small server on 127.0.0.1 with a
+  free port and a secret path. It keeps the generation id and the model of each helper call, and drops everything else.
+  Forge then asks `GET /v1/generation?id=…`, at the address of the chat calls, what each one cost.
+- **This waits at most 15 seconds**, and only after a run with helper calls: OpenRouter's record appears 6 to 11 seconds
+  late. Forge says once that it waits. It asks for all missing records in turn, so one that never comes does not take the
+  time of the others. After a lookup that ran out of time, the next ones wait at most 2 seconds, until one succeeds again.
+- **The run stays an estimate**, with its mark, when the cost of a helper call that was seen is not in the sum (no record
+  in time, OpenRouter refuses, the record does not fit the tokens), when Forge may not listen, and when the main answers
+  name no cost. Such an estimate was mostly up to 6 percent too low, once 39.5 percent (D49).
+- **Telemetry of the user or an administrator comes first** (D98). Forge starts no receiver when a telemetry variable or a
+  proxy is set in one of the places the SDK's child process reads: the environment, managed settings (the file and the
+  drop-in folder) and the user's global config (`~/.claude.json`). It also starts none when there are settings it cannot
+  read for sure: a device policy, settings from a server, a broken or unreadable file, Windows and WSL. So Forge never
+  switches such telemetry on, sends it elsewhere or takes it away. The exact list is in
+  [`sidecars/protocol/README.md`](../../sidecars/protocol/README.md).
+- **A web search has a fee** on top of its tokens: the fee of the price list, or 0.007 USD for a model that uses
+  OpenRouter's own search (D46). This fee is an estimate. A real cost contains the fee already.
+- **The session has its own source**, the weakest one of its runs. One unknown run makes the session total unknown; a
+  later run still has its own cost (D47).
+- **A cost of 0** is "not reported", unless the model's list price is 0.
+- **An early end keeps its cost.** A run stopped by its budget, a time-out or an abort sends the tokens and the cost
+  counted so far. It is an estimate, because a call that was still running is missing.
+- **Unknown is not free.** Without a price, without any token, or when the saved record of a resumed session is missing,
+  `cost_source` is `unknown` and the cost is 0 in sums. The tokens are kept apart (`unknown_cost_tokens`) and shown as
+  "unknown (N tokens)", or "unknown" when none were counted. The ship rule refuses a candidate whose cost is not known
+  when the baseline's is.
+- **The price list** is OpenRouter's public `GET /api/v1/models`: no key and no project data are sent. It is saved in
+  `<FORGE_HOME or ~/.forge>/cache/model_prices.json`, downloaded at `forge login`, and again on the first turn of a
+  session when it is older than 7 days. A failed download is a warning and the old list stays.
+- **Old costs** (`legacy_sdk`) stay in their own field and on their own line.
+- **Generated workflows** have no price list: a span of a node that called a model has `cost_source: "unknown"`, `tokens`
+  and `model_calls` (the tokens per model). Forge prices them when `forge monitor` and `forge logs` read the span, and
+  when `forge verify` reads the events of an Agent SDK product. `forge monitor` limits the tokens of a model without a
+  price to the budget divided by the price of the dearest model the workflow names, else of the login's model, else of
+  the whole list.
+
+## Where the main PRD components live
+
+Unless noted, files are under `internal/`. Compile targets live in `compile-target/`.
+
+| PRD component | Package(s) and files |
+|---|---|
+| Phase orchestrator (state machine) | `services/shared/phase_service.go`, `models/sharedmodels/project_state.go` |
+| Pipeline (`forge new`, `resume`, `exec`) | `services/pipeline/pipeline_service.go`, `services/execution/exec_service.go` |
+| Intent Contract / Workflow Spec | `models/intakemodels/intent_contract.go`, `models/designmodels/workflow_spec.go` |
+| Intake and use policy | `services/intake/intake_service.go`, `services/intake/slot_engine.go`, `services/shared/use_policy_service.go` |
+| Research, claims and gaps | `services/research/research_facet_service.go`, `services/research/quote_verifier_service.go`, `services/research/gap_service.go`, `services/monitor/claim_recheck_service.go` |
+| L0 spec lint | `services/design/spec_lint_service.go`, one rule per file in `services/lintrules/` |
+| CoreAdapter (agent SDK sidecars, scripted fake) | `types/adapters_core_adapters.go` (interface), `adapters/coreadapters/sidecar_core_adapter.go`, `adapters/scriptedadapters/scripted_core_adapter.go` |
+| Compile targets | `compile-target/compile_service.go` (service + registry), `compile-target/template_renderer.go`, `compile-target/rendered_files.go`, `compile-target/definitions/`, `compile-target/typescript/target.go`, `compile-target/n8n/target.go`, `compile-target/agent-sdk/target.go`, `compile-target/python/target.go` |
+| Verifier ladder L0–L4 | `services/verify/verify_service.go` (the ladder), `services/build/l1_runner_service.go` (L1), `services/build/edge_test_service.go` (L2), `services/simulate/simulation_service.go` (L3), `services/design/traceability_service.go` and `services/verify/holistic_judge_service.go` (L4), `services/verify/fix_loop_service.go` |
+| Deploy and scheduler | `services/deploy/deploy_service.go`, `adapters/deployadapters/crontab_deployer.go`, `adapters/deployadapters/launchd_deployer.go`, `adapters/deployadapters/fake_deployer.go` |
+| Monitors, versions, update | `services/monitor/monitor_service.go`, `services/deploy/version_service.go`, `services/monitor/update_service.go` |
+| ForgeBench | `services/bench/bench_runner_service.go`, `services/bench/bench_scorecard_service.go`, `services/bench/bench_ab_service.go`, tasks in `assets/bench/tasks/` |
+| Recipes | `repositories/intakerepositories/recipe_repository.go`, `services/intake/recipe_service.go`, `assets/recipes/` |
+| Model provider and `forge login` (ADR 0008) | `services/shared/login_service.go`, `adapters/openrouteradapters/`, `repositories/sharedrepositories/credentials_repository.go`, `assets/typescript/runtime/openrouter.ts` |
+
+The package homes are listed in `AGENTS.md` section 3 and in `05-architecture.md` section 2 of feature 002. The `plan` skill confirms them per feature.

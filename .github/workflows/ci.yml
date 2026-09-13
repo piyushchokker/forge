@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Lint first: it is the fastest check to fail. `make lint` installs the pinned
+      # golangci-lint (GOLANGCI_LINT_VERSION in the Makefile) into ./bin.
+      - name: Lint (strict .golangci.yml)
+        run: make lint
+
+      - name: Verify (format, vet, build, tests, e2e, coverage, lint)
+        run: make verify

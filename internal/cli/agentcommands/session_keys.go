@@ -1,0 +1,418 @@
+package agentcommands
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+
+	"harness_cli/internal/apperrors/sharederrors"
+	"harness_cli/internal/commands"
+	"harness_cli/internal/models/intakemodels"
+	"harness_cli/internal/models/sharedmodels"
+	"harness_cli/internal/requests"
+	"harness_cli/internal/services/shared"
+	"harness_cli/internal/types"
+)
+
+// handleKey routes a key press: to the open question, the login box, or the prompt box.
+func (model *SessionModel) handleKey(key tea.KeyMsg) tea.Cmd {
+	model.FooterNotice = ""
+	if model.Question != nil {
+		return model.handleQuestionKey(key)
+	}
+	if model.LoginInput != nil {
+		return model.handleLoginKey(key)
+	}
+	switch key.String() {
+	case "ctrl+c":
+		return model.handleControlC()
+	case "ctrl+d":
+		if model.Input.Value() == "" {
+			return model.quit()
+		}
+	case "esc":
+		model.interruptTurn()
+		return nil
+	case "enter":
+		return model.submitPrompt()
+	case "up", "down":
+		if model.Input.LineCount() <= 1 {
+			model.recallHistory(key.String())
+			return nil
+		}
+	}
+	var nextCommand tea.Cmd
+	model.Input, nextCommand = model.Input.Update(key)
+	return nextCommand
+}
+
+// handleQuestionKey answers the open question, or interrupts the turn on Esc.
+func (model *SessionModel) handleQuestionKey(key tea.KeyMsg) tea.Cmd {
+	if key.String() == "esc" || key.String() == "ctrl+c" {
+		model.interruptTurn()
+		model.closeQuestion()
+		return nil
+	}
+	reply, nextCommand := model.Question.handleKey(key)
+	if reply == nil {
+		return nextCommand
+	}
+	model.Print(model.styles.dim.Render(resultIndent + model.Question.summary(reply.Answer)))
+	model.Question.reply <- *reply
+	model.Question = nil
+	return nil
+}
+
+// handleControlC interrupts a running turn, clears typed text, or leaves when pressed twice.
+func (model *SessionModel) handleControlC() tea.Cmd {
+	if model.Busy {
+		model.interruptTurn()
+		return nil
+	}
+	if model.Input.Value() != "" {
+		model.Input.Reset()
+		return nil
+	}
+	if time.Since(model.exitArmedAt) < exitConfirmWindow {
+		return model.quit()
+	}
+	model.exitArmedAt = time.Now()
+	model.FooterNotice = "Press Ctrl-C again to exit"
+	return nil
+}
+
+// quit leaves the session: it cancels a running turn, so its tools stop and an open question is released, and lets
+// Update quit once everything queued for the scrollback is printed. When the conversation taught Forge something
+// new and no turn runs, it first runs the end-of-session reflection, then quits.
+func (model *SessionModel) quit() tea.Cmd {
+	if !model.Busy && model.reflectionIsDue() {
+		return model.startReflection(AfterReflectionQuit)
+	}
+	model.interruptTurn()
+	model.closeQuestion()
+	model.closeLoginInput()
+	model.QuitAfterPrinted = true
+	return nil
+}
+
+// interruptTurn cancels the running turn; the agent then reports ErrAgentTurnCancelled.
+func (model *SessionModel) interruptTurn() {
+	if model.Busy && model.CancelTurn != nil {
+		model.CancelTurn()
+	}
+}
+
+// recallHistory puts an earlier prompt in the box.
+func (model *SessionModel) recallHistory(direction string) {
+	if len(model.History) == 0 {
+		return
+	}
+	if direction == "up" && model.historyIndex > 0 {
+		model.historyIndex--
+	}
+	if direction == "down" && model.historyIndex < len(model.History) {
+		model.historyIndex++
+	}
+	if model.historyIndex == len(model.History) {
+		model.Input.Reset()
+		return
+	}
+	model.Input.SetValue(model.History[model.historyIndex])
+}
+
+// submitPrompt sends the typed text: a slash command runs here, anything else starts a turn.
+func (model *SessionModel) submitPrompt() tea.Cmd {
+	prompt := strings.TrimSpace(model.Input.Value())
+	if prompt == "" {
+		return nil
+	}
+	if model.Busy {
+		model.FooterNotice = "Forge is still working · press esc to interrupt"
+		return nil
+	}
+	model.Input.Reset()
+	model.History = append(model.History, prompt)
+	model.historyIndex = len(model.History)
+	if strings.HasPrefix(prompt, "/") {
+		return model.runSlashCommand(prompt)
+	}
+	model.Print(renderUserPrompt(model.styles, prompt, model.width))
+	if !model.LoggedIn {
+		model.Print(renderErrorLine(model.styles, "Not logged in. Type /login to save your OpenRouter API key."))
+		return nil
+	}
+	return model.startTurn(prompt)
+}
+
+// startTurn runs one agent turn on its own goroutine (a Bubble Tea command) and starts the spinner.
+func (model *SessionModel) startTurn(prompt string) tea.Cmd {
+	turnContext, cancel := model.Dependencies.NewTurnContext()
+	model.Busy = true
+	model.turnStartedAt = time.Now()
+	model.CancelTurn = cancel
+	agentService := model.Dependencies.AgentService
+	session := model.Session
+	prompter := NewScreenPrompter(turnContext, model.Sender)
+	observer := ScreenObserver{Sender: model.Sender}
+	runTurn := func() tea.Msg {
+		err := agentService.RunTurn(turnContext, session, prompt, prompter, observer)
+		return types.TurnFinishedMessage{Err: err}
+	}
+	return tea.Batch(runTurn, spinnerTick())
+}
+
+// runSlashCommand runs one of the commands in the command folder's registry, or reports an unknown one.
+func (model *SessionModel) runSlashCommand(line string) tea.Cmd {
+	fields := strings.Fields(line)
+	arguments := strings.TrimSpace(strings.TrimPrefix(line, fields[0]))
+	model.Print(model.styles.dim.Render(GlyphPrompt + " " + SanitizeScreenText(commands.EchoedLine(fields))))
+	slashCommand, found := commands.Lookup(fields[0])
+	if !found {
+		model.Print(renderErrorLine(model.styles, "Unknown command "+fields[0]+". Type /help for the list."))
+		return nil
+	}
+	result := slashCommand.Run(model, arguments)
+	switch result.Action {
+	case commands.ActionNone:
+		return nil
+	case commands.ActionQuit:
+		return model.quit()
+	case commands.ActionReflection:
+		return model.startReflection(result.ReflectionNext)
+	case commands.ActionCompaction:
+		return model.BeginCompaction(result.Compaction)
+	}
+	return nil
+}
+
+// PrintNotice queues a short dim notice, such as the answer to a slash commands.
+func (model *SessionModel) PrintNotice(message string) {
+	model.Print(renderNotice(model.styles, message))
+}
+
+// PrintError queues an error line under a red bullet.
+func (model *SessionModel) PrintError(message string) {
+	model.Print(renderErrorLine(model.styles, message))
+}
+
+// SessionState returns the conversation the screen is showing.
+func (model *SessionModel) SessionState() *types.Session { return model.Session }
+
+// SessionUsage returns what the session used so far.
+func (model *SessionModel) SessionUsage() types.SessionUsage { return model.Usage }
+
+// IsLoggedIn reports whether the project has an OpenRouter key.
+func (model *SessionModel) IsLoggedIn() bool { return model.LoggedIn }
+
+// ToolNames lists the agent tools.
+func (model *SessionModel) ToolNames() []string { return model.Dependencies.AgentService.ToolNames() }
+
+// MemoryService returns the memory service, or nil when memory is off.
+func (model *SessionModel) MemoryService() types.MemoryService {
+	return model.Dependencies.MemoryService
+}
+
+// ReflectionIsDue reports whether leaving or /clear should reflect first.
+func (model *SessionModel) ReflectionIsDue() bool { return model.reflectionIsDue() }
+
+// ClearConversation starts a new session, which loads memory again.
+func (model *SessionModel) ClearConversation() { model.clearConversation() }
+
+// Quit leaves the session.
+func (model *SessionModel) Quit() tea.Cmd { return model.quit() }
+
+// OpenLogin shows the masked login box.
+func (model *SessionModel) OpenLogin() { model.openLoginInput() }
+
+// BeginCompaction starts the compaction the /compact command validated.
+func (model *SessionModel) BeginCompaction(request requests.CompactConversationRequest) tea.Cmd {
+	compactionContext, cancel := model.Dependencies.NewTurnContext()
+	model.Busy = true
+	model.turnStartedAt = time.Now()
+	model.CancelTurn = cancel
+	model.Print(renderNotice(model.styles, "Compacting the conversation… (esc to stop)"))
+	agentService := model.Dependencies.AgentService
+	session := model.Session
+	compact := func() tea.Msg {
+		outcome, err := agentService.CompactSession(compactionContext, session, request)
+		return types.CompactionFinishedMessage{Outcome: outcome, Err: err}
+	}
+	return tea.Batch(compact, spinnerTick())
+}
+
+// clearConversation starts a new session, which loads memory again.
+func (model *SessionModel) clearConversation() {
+	model.Session = model.Dependencies.AgentService.NewSession(model.Session.Model)
+	model.Usage = types.SessionUsage{}
+	model.Print(renderNotice(model.styles, "Started a new conversation. The project's files are unchanged."))
+}
+
+// The steps of the /login box, in the order it asks them.
+const (
+	LoginStepKey = iota
+	loginStepModel
+	loginStepFramework
+)
+
+// openLoginInput shows a masked box for the OpenRouter key. The key never reaches the scrollback.
+func (model *SessionModel) openLoginInput() {
+	loginInput := textinput.New()
+	loginInput.Prompt = "OpenRouter API key: "
+	loginInput.EchoMode = textinput.EchoPassword
+	loginInput.EchoCharacter = '•'
+	loginInput.Placeholder = "sk-or-…  (from https://openrouter.ai/settings/keys)"
+	loginInput.Focus()
+	model.LoginStep = LoginStepKey
+	model.LoginKey = ""
+	model.LoginModel = ""
+	model.LoginInput = &loginInput
+}
+
+// openLoginModelInput shows the second login box: the model, filled with the session's model so Enter keeps it.
+func (model *SessionModel) openLoginModelInput(apiKey string) {
+	modelInput := textinput.New()
+	modelInput.Prompt = "Model: "
+	modelInput.Placeholder = sharedmodels.DefaultAgentModel
+	modelInput.SetValue(model.Session.Model)
+	modelInput.CursorEnd()
+	modelInput.Focus()
+	model.LoginStep = loginStepModel
+	model.LoginKey = apiKey
+	model.LoginInput = &modelInput
+}
+
+// openLoginFrameworkInput shows the third login box of a project's first login: the framework Forge builds workflows
+// with, filled with the default. The answer is saved in .forge/config.json and is fixed from then on.
+func (model *SessionModel) openLoginFrameworkInput(modelID string) {
+	frameworkInput := textinput.New()
+	frameworkInput.Prompt = "Framework: "
+	frameworkInput.Placeholder = strings.Join(intakemodels.FrameworkOptions(), " · ")
+	frameworkInput.SetValue(model.Dependencies.LoginService.SavedFramework())
+	frameworkInput.CursorEnd()
+	frameworkInput.Focus()
+	model.Print(renderNotice(model.styles, shared.FrameworkBecomesFixedLine))
+	model.LoginStep = loginStepFramework
+	model.LoginModel = modelID
+	model.LoginInput = &frameworkInput
+}
+
+// handleLoginKey types into the login box. Enter on the key asks for the model, Enter on the model asks for the
+// framework when the project has none yet, and the last Enter checks the key and saves. Esc cancels any step.
+func (model *SessionModel) handleLoginKey(key tea.KeyMsg) tea.Cmd {
+	switch key.String() {
+	case "esc", "ctrl+c":
+		model.closeLoginInput()
+		model.Print(renderNotice(model.styles, "Login cancelled."))
+		return nil
+	case "enter":
+		return model.advanceLogin(strings.TrimSpace(model.LoginInput.Value()))
+	}
+	updatedInput, nextCommand := model.LoginInput.Update(key)
+	model.LoginInput = &updatedInput
+	return nextCommand
+}
+
+// advanceLogin takes the typed value of the current step and opens the next box, or saves after the last one. The
+// model is the last step when the project's framework is already fixed.
+func (model *SessionModel) advanceLogin(typedValue string) tea.Cmd {
+	if model.LoginStep == LoginStepKey {
+		model.openLoginModelInput(typedValue)
+		return nil
+	}
+	if model.LoginStep == loginStepFramework {
+		return model.finishLoginInput(model.LoginKey, model.LoginModel, strings.ToLower(typedValue))
+	}
+	if _, isFrameworkFixed := model.Dependencies.LoginService.FixedFramework(); isFrameworkFixed || model.Dependencies.LoginService.FrameworkSettledAtSigning() {
+		return model.finishLoginInput(model.LoginKey, typedValue, "")
+	}
+	model.openLoginFrameworkInput(typedValue)
+	return nil
+}
+
+// finishLoginInput closes the login box and saves what was typed.
+func (model *SessionModel) finishLoginInput(apiKey string, modelID string, framework string) tea.Cmd {
+	model.closeLoginInput()
+	return model.saveLogin(apiKey, modelID, framework)
+}
+
+// closeLoginInput hides the login box and forgets the typed key and model.
+func (model *SessionModel) closeLoginInput() {
+	model.LoginInput = nil
+	model.LoginStep = LoginStepKey
+	model.LoginKey = ""
+	model.LoginModel = ""
+}
+
+// saveLogin checks the key with OpenRouter and saves it with the model and the framework, on a Bubble Tea command
+// so the screen stays responsive.
+func (model *SessionModel) saveLogin(apiKey string, modelID string, framework string) tea.Cmd {
+	request := requests.LoginRequest{APIKey: apiKey, Model: modelID, Framework: framework}
+	if err := request.Validate(); err != nil {
+		model.Print(renderErrorLine(model.styles, err.Error()))
+		return nil
+	}
+	model.Print(renderNotice(model.styles, "Checking the key with OpenRouter…"))
+	loginService := model.Dependencies.LoginService
+	_, wasFrameworkFixed := loginService.FixedFramework()
+	turnContext, cancel := model.Dependencies.NewTurnContext()
+	return func() tea.Msg {
+		defer cancel()
+		credentials, err := loginService.Login(turnContext, request)
+		return types.LoginFinishedMessage{MaskedKey: maskAPIKey(apiKey), Model: credentials.Model, Framework: credentials.Framework,
+			WasFrameworkFixed: wasFrameworkFixed, Err: err}
+	}
+}
+
+// handleLoginFinished reports the login, with the saved framework, and switches the session to the saved model.
+func (model *SessionModel) handleLoginFinished(message types.LoginFinishedMessage) tea.Cmd {
+	if message.Err != nil {
+		model.Print(renderErrorLine(model.styles, message.Err.Error()))
+		return nil
+	}
+	model.LoggedIn = true
+	if message.Model != "" && model.Busy {
+		// The running turn or reflection reads the session's model on its own goroutine; switch once it ends.
+		model.pendingModel = message.Model
+	}
+	if message.Model != "" && !model.Busy {
+		model.Session.Model = message.Model
+	}
+	loggedInModel := model.Session.Model
+	if message.Model != "" {
+		loggedInModel = message.Model
+	}
+	frameworkText := " · framework " + SanitizeScreenText(message.Framework)
+	if message.Framework == "" {
+		frameworkText = " · " + shared.FrameworkSettledAtSigningLine
+	}
+	model.Print(model.styles.bulletDone.Render(glyphBullet) + " Logged in to OpenRouter with key " + message.MaskedKey +
+		" · model " + SanitizeScreenText(loggedInModel) + frameworkText)
+	if message.WasFrameworkFixed {
+		fixedFramework, _ := model.Dependencies.LoginService.FixedFramework()
+		model.Print(renderNotice(model.styles, sharederrors.FrameworkFixedMessage(fixedFramework, intakemodels.FrameworkOptions())))
+	}
+	return nil
+}
+
+// maskAPIKey keeps only the first and last characters of a key.
+func maskAPIKey(apiKey string) string {
+	if len(apiKey) <= 10 {
+		return "••••"
+	}
+	return apiKey[:6] + "…" + apiKey[len(apiKey)-4:]
+}
+
+// effortLabel shows "off" for an empty effort.
+func effortLabel(effort string) string {
+	return commands.EffortLabel(effort)
+}
+
+// newTurnContextFrom makes each turn's cancellable context under the command's context.
+func newTurnContextFrom(parent context.Context) func() (context.Context, context.CancelFunc) {
+	return func() (context.Context, context.CancelFunc) {
+		return context.WithCancel(parent)
+	}
+}

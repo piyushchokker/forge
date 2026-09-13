@@ -1,0 +1,89 @@
+# Glossary
+
+One meaning per term. If code or a doc uses a term differently, fix one of them.
+The `domain-model` skill keeps this file up to date.
+
+| Term | Meaning | Not to be confused with |
+|---|---|---|
+| **Forge project** | A folder that has a `.forge/` directory with `state.json`. Created by `forge init`. | a Git repo |
+| **Phase** | intake → research → design → build → verify → simulate → deploy → monitor. Status is pending, running, passed, blocked or stale. | a Stage |
+| **Intent Contract** | `intent.yaml`: what the user wants, signed off by the user. Every success criterion is testable. | the PRD of a Forge *feature* |
+| **Fixed framework** | `framework` in `.forge/config.json`: the framework picked at the first login. Login and chat cannot change it; the user edits the file. | the product target, which is the signed copy |
+| **Product target** | `target` in `intent.yaml`: what Forge hands over (framework, version, hosting). Forge writes it when the contract is signed; every later file copies it. | Compile target (code in `compile-target/`); the target of `forge deploy` |
+| **Workflow Spec** | `spec.yaml`: a typed DAG of nodes, the source of truth for building a workflow. | a feature *spec* (`docs/features/*/specs/`) |
+| **Gate** | A point where work stops until a human approves or a check passes. Named gates: `intent_signed`, `gaps_acknowledged`, `variant_picked`, `build_compiled`, `verify_thresholds`, `simulation_accepted`, `canary_slo`. | Guard; Tool-call gate; Effect gate |
+| **Guard** | A service method that enforces one business rule, such as `guardProjectDoesNotExist`. | input validation |
+| **Feature** | A unit of work on *this* repo, documented in `docs/features/<NNN>-<slug>/`. | a Forge workflow |
+| **Feature spec (Sxx)** | One buildable task of a feature, with requirements, contracts and a test plan. | Workflow Spec |
+| **Stage** | One step of the feature lifecycle, owned by one skill (explain, workflow, spec, tdd …). | a Phase |
+| **Reference example** | The existing code to copy for a kind of change. Today that is the `project` domain. | — |
+| **Tier** | How much review a spec gets: `light`, `standard` or `deep`. | — |
+| **Stale** | A phase that passed before an earlier phase was re-run. It must run again. | blocked |
+| **Success criterion** | `SC1…` in the Intent Contract; a testable statement checked by a named check type. | a lint rule |
+| **Claim** | `C1…` in `research/claims.jsonl`: one cited fact with its source quote. Only verified claims shape the reference workflow. | an assumption |
+| **Reference workflow** | `research/reference.json`: the good-practice version of the process built from verified claims. | Workflow Spec |
+| **Gap** | `G1…` in `research/gaps.json`: a difference between the reference workflow and the request. The user adopts, rejects or defers it. | a lint finding |
+| **Variant** | One of 2–3 alternative Workflow Specs `a`, `b`, `c` under `variants/<id>/`, each from a forked session. | an A/B comparison of Forge binaries |
+| **Autonomy level** | `L0` draft only · `L1` approve each send · `L2` approve the first N runs · `L3` automatic with monitors. Set in the Intent Contract. | Ladder layer; lint rule id |
+| **Ladder layer** | One of the verification layers `L0` spec lint · `L1` node contract tests and LLM-node evals · `L2` edge/integration · `L3` simulation · `L4` intent conformance · `L5` production canary. | Autonomy level |
+| **Lint rule** | One L0 check with id `L0-01…`, one file in `internal/services/lintrules/`. | Ladder layer L0 |
+| **Traceability matrix** | `traceability.json`: every success criterion mapped to nodes and tests. | a test manifest |
+| **Canary** | The first N production runs, at the contract's canary autonomy level, watched by monitors before the `canary_slo` gate. | Simulation |
+| **Simulation** | A full run on a virtual clock where every `external_write` goes to the ledger. | Canary |
+| **Ledger** | `sim/<run-id>/ledger.jsonl`: the writes a simulated run would have made, recorded instead of sent. | the audit log |
+| **Effect gate** | Runtime code (`effect_gate.ts`) in front of every external write: live sends, simulate records to the ledger. | Tool-call gate |
+| **Tool-call gate** | The Go service that allows or denies each agent tool call (`gate.decide_tool_call`). It fails closed. | Effect gate |
+| **Fail closed** | Unknown, error or timeout counts as deny or not-passed, never as pass. | — |
+| **Agent profile** | Tools, write allowlist, read denylist, mode and budget for one agent role (builder, judge …). | a recipe |
+| **Recipe** | A versioned markdown package per domain or connector with checklists, known limits and fixtures. | Agent profile |
+| **Sidecar** | A child process (`sidecars/typescript` or `sidecars/python`) that runs the agent core and speaks the sidecar protocol. | an adapter |
+| **Capability** | A protocol method a sidecar announces in `sidecar.hello`, such as `agent.run` or `text.extract`. | a tool |
+| **Adapter** | A Go interface in `internal/adapters` for something outside the process, with its implementations. | a sidecar |
+| **Judge** | A model that grades output against a rubric, run by `JudgeAdapter` apart from builders. `fell_back: true` marks the Claude fallback. | the builder |
+| **Wire-wave spec** | `wire-wave-N`, in wave N+1: the only spec that edits `app.go` and `root_command.go`, and adds wave N's e2e tests. | a feature spec |
+| **Wave** | A set of specs built at the same time in separate worktrees; no shared files. | a Phase |
+| **Pipeline** | The phases run in order by one command: `forge new` (pauses at each human gate), `forge resume`, or `forge exec` (headless). | a Wave; a Stage |
+| **Headless exec** | `forge exec --json`: the pipeline with no person, printing JSON lines. Gates are answered from `--answers` or a Persona. | `forge new` |
+| **Slot** | One item of the intake checklist (trigger, schedule, autonomy …) and how far the interview has filled it. The **slot engine** picks the next question. | a Success criterion |
+| **Use policy** | The check that runs before intake and signing: rules plus a helper-model classifier decide `allow`, `allow_with_conditions` or `refuse` (exit 8). Regulated domains are capped at autonomy L1. | the Tool-call gate |
+| **Fix loop** | After a failed verify, the builder repairs the failing node and verify runs again, until it passes or the **fix budget** (`FORGE_FIX_MAX_TRIES`, `FORGE_FIX_TOKEN_BUDGET`, `--fix-budget`) is spent; then a blocked report is written (exit 7). | a Retry inside the runtime |
+| **error_infra** | A result that means "the infrastructure broke", not pass or fail: a bench task that could not run, a layer whose tool failed. Never scored, never a pass. | a Check failure (exit 6) |
+| **Data-handling disclosure** | Where a spec sends the user's data (each node that leaves the machine and its destination), shown by `forge design` and saved to `data_handling.json` on pick. Undeclared egress blocks the pick. | Secrets redaction |
+| **Approval (human node)** | A run that reaches a node needing a person waits in `approvals/<run-id>.json` until `forge approve` or `forge reject`. | a Gate (phase level) |
+| **Live probe** | `forge probe`: runs only the read nodes with real credentials to prove auth and scopes. Never writes. | Simulation; Canary |
+| **Regression fixture** | `regressions/<run-id>.json`: the evidence of one failed production run, saved by `forge monitor`, written once. | a Golden file |
+| **Failure notification** | A line in `notifications.jsonl` when a run hits the contract's failure policy (auth error, 3 consecutive failures). Shown once by `forge runs` and `forge monitor`; only recorded locally. | an Alert (monitor) |
+| **Workflow version** | An immutable copy of a deployed workflow under `versions/<vX.Y.Z>/`. The **live pointer** `versions/live.json` names the one in use; rollback moves the pointer. | the Forge binary version |
+| **Shadow run** | During `forge update`, the old and new spec run side by side in simulation and their ledgers are compared. | a Canary |
+| **Adopt** | `forge adopt <path>`: import an n8n export or a script, infer an intent and a spec, and run L0. | Recipe promotion |
+| **Recipe promotion** | `forge recipes promote`: claims that recur across projects become a proposed recipe update for a human to review. | Adopt |
+| **ForgeBench** | Forge's own benchmark: embedded **bench tasks** (`internal/assets/bench/tasks/`), each a request, a Persona, a reference spec and oracle checks. `forge bench run` runs them. | a Feature spec test |
+| **Persona** | A simulated user with hidden requirements, used by a bench task or `forge exec --persona`. Its `gates:` block may answer only the listed gates; overrides are always refused. | an Agent profile |
+| **Scorecard** | `forge bench score`: the per-task results and the **headline** (averages over scored tasks). The headline is withheld (exit 7) if any task is error_infra. | an A/B result |
+| **A/B run** | `forge bench ab`: the same tasks run with a baseline and a candidate Forge binary; the **ship rule** says `ship` or `must_not_ship` (exit 6). | a design Variant |
+| **Ablation** | A named part of Forge switched off for a bench arm (`no-research`, `l1-only`). An ablated candidate is never shippable and never deploys. | a Variant; a skipped test |
+| **North-star metric** | `forge metrics north-star`: the verified-and-kept rate. Of the project folders deployed at least 14 days ago, the share that pass five checks: verified, deployed spec unchanged, deployment live, still running, outputs accepted. | the Scorecard headline |
+| **Bench contribution** | `forge bench contribute`: with `--consent`, turns a failed production run into a local, anonymized draft bench task for review. | a Regression fixture |
+| **FORGE.md (project index)** | The short Markdown file at the project root that Forge and its builder-side agents read first. It names the goal and points to the files that hold the details (it never copies them). Written by `forge init` (and `forge new`); Forge adds index points to its Forge block when a phase passes. Aim for at most 100 lines (guidance, not enforced). | `.forge/` (Forge's private state folder); the Intent Contract |
+| **Index point** | One line of FORGE.md that names one file or folder and says in a few words what it holds: ``- `<path>`: <what it holds>``. A path appears at most once. | a Claim; a recipe checklist item |
+| **Forge block** | The part of FORGE.md between the markers `<!-- forge:index:start -->` and `<!-- forge:index:end -->`. Forge rewrites only this part; every line outside it belongs to the user and is kept byte for byte. | the whole FORGE.md file |
+| **Project root** | The folder `forge init` runs in: `FORGE_PROJECT_DIR`, default `.`. FORGE.md and the compiled output live here. | the forge folder (`FORGE_DIR`, default `.forge`) |
+| **Inside a git repository** | The project root is in a git work tree, its own or a parent folder's, as `git rev-parse --is-inside-work-tree` reports. Then `forge init` runs no git command that changes anything. | a Forge project |
+| **Builder-side agent** | An agent run whose system prompt comes from an agent profile's prompt file: interviewer, researcher, architect and builder runs (intake, research, gap analysis, design, build, fix loop, update, claim recheck, adopt). These get FORGE.md inlined. | a Judge; the use-policy classifier and the golden-case generator, which build their own prompts and never get FORGE.md |
+| **Research facet** | One of the six research topics (best practice, platform, legal, failure modes, prior art, benchmarks). Each facet is one researcher run; a finished facet is kept in `research/facets.json` and is never researched again unless research starts over. | a Claim; a Gap |
+| **Quote check** | The research step that takes every claim not checked yet, finds each quote on its cited page and asks the judge whether the quote supports the claim. It sets the claim's status (`verified`, `single_source`, `rejected`, `unverified`). Also called the quote verifier. | the Gap analysis; the verify ladder |
+| **Helper model** | The model for small helper calls: `FORGE_HELPER_MODEL`, else the model `forge login` saved, else `claude-haiku-5-5`. The use policy and the quote check's built-in judge use it. | the Judge model; the agent's chat model |
+| **Judge model** | The model a judge is asked to use. Codex is never given one: it runs on its own default. The built-in (core) judge uses the model the caller asked for, else its profile's or fallback model. | the Helper model |
+| **Judge error (claim)** | A claim the judge could not check: its status stays `unverified` and `unchecked_reason: judge_error` is saved on it, so "not checked" is told apart from "checked and not supported". The next research run checks it again. | a `rejected` claim; the per-source outcome `judge_error` |
+| **Fail-soft quote check** | A judge failure leaves only that claim unchecked and the quote check goes on; after 3 judge failures in a row the judge is not asked again in that run. Each checked claim is saved at once. Only a cancel or a network that is down (5 failed fetches, none succeeded) still stop the run. | Fail closed (a judge error is never a pass) |
+| **Start research over (`from_scratch`)** | Wipe every finished facet and every claim, then research again. The agent may ask for it only with the person's "yes" in the terminal; `forge research` does it on purpose. | a retry of `run_research`, which keeps finished facets and checks only unchecked claims |
+| **Repeated tool failure stop** | When the same agent tool has failed twice in a row in one turn, Forge does not run a third call of it in that turn; the agent is told to stop and tell the person. The count starts over with the person's next message. | the step limit (80 model calls per turn) |
+| **Run cost** | What one agent run cost on its own: the cost OpenRouter names in its answers and in its records of the helper calls, plus the list price of the tokens without such a cost and the search fees. Forge works it out itself (`RunCostService`); it never uses the Agent SDK's own figure. | Session cost |
+| **Helper call** | A call to a model that the Agent SDK makes on its own, such as reading a web page or searching the web. Forge reads its real cost from OpenRouter's record. | a call of the main loop |
+| **Session cost** | What all runs of one agent session cost so far. A resumed run adds to it. | Run cost |
+| **Cost source** | Where a cost comes from: `openrouter_cost` (the real cost, named by OpenRouter), `openrouter_list_price`, `claude_list_price`, `unknown`, or `legacy_sdk`. | the judge source |
+| **Search fee** | What OpenRouter charges for one web search, on top of the tokens: the price list's fee, or 0.007 USD for its own search. An estimate, except in the record of a helper call, which contains it. | the price of tokens |
+| **Estimate (cost)** | A cost with a list price in it. The real price depends on the provider that served the call. Shown with "(estimate)". | a cost from `openrouter_cost` |
+| **Unknown price** | No price list has the model, or the run reported no tokens. The cost counts as 0 in sums, is shown as "unknown (N tokens)" or "unknown", and never counts as free in a limit. | a free model, whose known price is 0 |
+| **Legacy cost** | A cost an older Forge recorded from the SDK's figure (`legacy_sdk`). Shown on its own line, never added to new totals. | Run cost |
+| **Model price list** | OpenRouter's public list, saved in `~/.forge/cache/model_prices.json`, then the Claude list inside Forge. Run costs and cost projections use the same lookup. | the cost projection |

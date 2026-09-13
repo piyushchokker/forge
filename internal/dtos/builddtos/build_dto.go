@@ -1,0 +1,53 @@
+package builddtos
+
+// BuildDTO is what `forge build` prints: the outcome, one line per node, the file counts and the cost.
+type BuildDTO struct {
+	Workflow          string         `json:"workflow"`
+	SpecHash          string         `json:"spec_hash"`
+	Status            string         `json:"status"`
+	Nodes             []BuildNodeDTO `json:"nodes"`
+	FailedNodeID      string         `json:"failed_node_id,omitempty"`
+	TemplatedFiles    int            `json:"templated_files"`
+	LLMFiles          int            `json:"llm_files"`
+	TestFiles         int            `json:"test_files"`
+	BuilderRuns       int            `json:"builder_runs"`
+	CostUSD           string         `json:"cost_usd"`            // "0.73", the known costs only
+	UnknownCostTokens int            `json:"unknown_cost_tokens"` // tokens without a known price
+	CostText          string         `json:"cost_text"`           // "$0.73 (estimate) + unknown (2000 tokens)"
+	CostIsEstimate    bool           `json:"cost_is_estimate"`    // some part comes from a price list
+	GateApproved      bool           `json:"gate_approved"`
+	Export            BuildExportDTO `json:"export"`
+	Secrets           BuildSecretDTO `json:"secrets"`
+}
+
+// BuildSecretDTO lists the secret names the user fills in .env after the build (feature 006). Never values.
+type BuildSecretDTO struct {
+	SecretNames  []string `json:"secret_names"`
+	MissingNames []string `json:"missing_names"`
+	EnvFile      string   `json:"env_file,omitempty"`
+	ExampleFile  string   `json:"example_file,omitempty"`
+}
+
+// BuildExportDTO says what the build exported for the framework picked in intake.
+type BuildExportDTO struct {
+	Framework   string   `json:"framework"`
+	Exported    bool     `json:"exported"`
+	Directory   string   `json:"directory,omitempty"`
+	Files       int      `json:"files"`
+	Checked     bool     `json:"checked"`
+	PortedNodes []string `json:"ported_nodes"`
+}
+
+// BuildNodeDTO is one node's line in the build output.
+type BuildNodeDTO struct {
+	NodeID            string   `json:"node_id"`
+	Kind              string   `json:"kind"`
+	Action            string   `json:"action"`
+	BuilderRuns       int      `json:"builder_runs"`
+	CostUSD           string   `json:"cost_usd"`
+	UnknownCostTokens int      `json:"unknown_cost_tokens"`
+	CostText          string   `json:"cost_text"`        // "$0.73 (estimate) + unknown (2000 tokens)"
+	CostIsEstimate    bool     `json:"cost_is_estimate"` // some part comes from a price list
+	L1Status          string   `json:"l1_status"`
+	Failures          []string `json:"failures"` // "<assertion>: <message>"; never nil
+}

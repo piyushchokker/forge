@@ -1,0 +1,19 @@
+package coreadapters
+
+// The reasons a run can stop. A sidecar core maps the agent SDK's result subtypes onto them:
+// success → completed, error_max_turns → max_turns, error_max_budget_usd → budget,
+// an abort → aborted, any other error subtype → error.
+const (
+	StopReasonCompleted = "completed"
+	StopReasonMaxTurns  = "max_turns"
+	StopReasonBudget    = "budget"
+	StopReasonAborted   = "aborted"
+	StopReasonError     = "error"
+)
+
+// StopReasons lists every valid stop reason (used by checks).
+// It is a shared helper, not part of the spec's adapter contract; callers should not depend on it.
+var StopReasons = []string{StopReasonCompleted, StopReasonMaxTurns, StopReasonBudget, StopReasonAborted, StopReasonError}
+
+// CurrentSessionRecordSchemaVersion is the version of sessions/<id>.json.
+const CurrentSessionRecordSchemaVersion = 1

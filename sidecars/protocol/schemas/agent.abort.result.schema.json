@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forge.local/sidecar/protocol/1/agent.abort.result.schema.json",
+  "title": "agent.abort result: true when a running run was aborted",
+  "type": "object",
+  "required": ["aborted"],
+  "properties": {
+    "aborted": {"type": "boolean"},
+    "usage": {"type": "object", "description": "The usage of the run counted so far, in the shape of usage in agent.run.result. Absent when nothing was aborted or no call to the model was counted."}
+  },
+  "additionalProperties": false
+}
