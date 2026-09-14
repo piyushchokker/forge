@@ -36,7 +36,7 @@ func monitorEdgeCostCheck(t *testing.T, withAISpec bool, spans ...deploymodels.T
 	harness.addRun(monitorTestRun("run-nov-a", deploymodels.RunStatusSucceeded, time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC), monitorTestRunDuration, ""), spans...)
 	settings := monitorTestSettings()
 	settings.HighestPricePerMillionUSD = 20
-	service, err := monitor.NewMonitorService(harness.dependencies(t), settings, monitor.DefaultMonitorThresholds())
+	service, err := monitor.NewMonitorService(harness.dependencies(), settings, monitor.DefaultMonitorThresholds())
 	if err != nil {
 		t.Fatalf("expected the monitor service to build, got %v", err)
 	}
@@ -62,10 +62,7 @@ func TestCheckMonitorsIsUnknownForARunWithAISpecAndNoPricedSpan(t *testing.T) {
 
 // D73: a product without AI steps that spends nothing is still fine.
 func TestCheckMonitorsStaysOkForARunWithoutAISteps(t *testing.T) {
-	actionNode := designmodels.SpecNode{ID: "draft", Kind: designmodels.NodeKindAction}
-	costCheck := answerCheck(t, answerCase{spec: specReadable, nodes: []designmodels.SpecNode{actionNode}, runs: []answerRun{
-		{deploymodels.RunStatusSucceeded, []deploymodels.TraceSpan{monitorTestSpan("", "draft", "null", 0)}},
-	}})
+	costCheck := monitorEdgeCostCheck(t, false, monitorTestSpan("run-nov-a", "draft", "null", 0))
 
 	if costCheck.Status != monitormodels.MonitorStatusOK {
 		t.Errorf("expected ok without AI steps, got %+v", costCheck)

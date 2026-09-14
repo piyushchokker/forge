@@ -12,7 +12,6 @@ import (
 
 	"harness_cli/internal/apperrors/agenterrors"
 	"harness_cli/internal/apperrors/sharederrors"
-	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
 
@@ -85,9 +84,6 @@ func NewSessionModel(dependencies types.SessionDependencies, sender *MessageSend
 	_, keyError := dependencies.LoginService.SavedOpenRouterAPIKey()
 	model.LoggedIn = keyError == nil
 	model.Print(renderWelcome(model.styles, dependencies.Version, dependencies.Model, dependencies.Folder, model.LoggedIn))
-	if framework, isFrameworkFixed := dependencies.LoginService.FixedFramework(); isFrameworkFixed {
-		model.Print(renderNotice(model.styles, SanitizeScreenText(shared.FrameworkLoginLine(framework))))
-	}
 	return model
 }
 
@@ -173,9 +169,6 @@ func (model *SessionModel) routeAgentMessage(message tea.Msg) tea.Cmd {
 		model.handleToolFinished(typed.Call, typed.Result)
 	case types.SubEventMessage:
 		model.addSubEvent(typed.Line)
-	case types.NoticeMessage:
-		model.commitStreams()
-		model.Print(renderNotice(model.styles, SanitizeScreenText(typed.Text)))
 	case types.QuestionMessage:
 		model.commitStreams()
 		model.Question = newQuestionPanel(typed.Question, typed.Reply, model.width)

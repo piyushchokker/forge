@@ -185,7 +185,9 @@ func TestConfigPrompterRecordsTheQuestionAndAnswerInConfig(t *testing.T) {
 func TestLoginWithConfigSavesFrameworkAndModelInConfigAndPrefersIt(t *testing.T) {
 	fileStore := storage.NewMemoryFileStore()
 	configService := newTestProjectConfigService(fileStore)
-	loginService := newLoginServiceOnStore(storage.AsSecretFileStore(fileStore), testutil.AcceptingKeyChecker())
+	loginService := shared.NewLoginServiceWithConfig(
+		sharedrepositories.NewCredentialsRepository(storage.AsSecretFileStore(fileStore)),
+		testutil.AcceptingKeyChecker(), configService, testutil.DiscardLogger())
 
 	credentials, err := loginService.Login(t.Context(), loginRequestFor("python", "deepseek/deepseek-r1"))
 
@@ -209,7 +211,10 @@ func TestLoginWithConfigSavesFrameworkAndModelInConfigAndPrefersIt(t *testing.T)
 
 func TestReadConfigDoesNotStoreTheAPIKey(t *testing.T) {
 	fileStore := storage.NewMemoryFileStore()
-	loginService := newLoginServiceOnStore(storage.AsSecretFileStore(fileStore), testutil.AcceptingKeyChecker())
+	configService := newTestProjectConfigService(fileStore)
+	loginService := shared.NewLoginServiceWithConfig(
+		sharedrepositories.NewCredentialsRepository(storage.AsSecretFileStore(fileStore)),
+		testutil.AcceptingKeyChecker(), configService, testutil.DiscardLogger())
 	if _, err := loginService.Login(t.Context(), loginRequestFor("python", "")); err != nil {
 		t.Fatal(err)
 	}

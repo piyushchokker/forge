@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	shared "harness_cli/internal/services/shared"
-	"harness_cli/internal/testutil"
 	"harness_cli/internal/types"
 )
 
@@ -34,19 +33,12 @@ func qwenListPrice() types.ModelListPrice {
 }
 
 // newTestRunCostService builds the pricer on a fixed price list.
-func newTestRunCostService(t *testing.T, prices ...types.ModelListPrice) types.RunCostService {
-	t.Helper()
-	return shared.NewRunCostService(newTestCostService(t, prices...))
-}
-
-// newTestCostService builds the real cost service on a fixed price list.
-func newTestCostService(t *testing.T, prices ...types.ModelListPrice) types.CostService {
-	t.Helper()
+func newTestRunCostService(prices ...types.ModelListPrice) types.RunCostService {
 	lookup := fakeModelPriceLookup{prices: map[string]types.ModelListPrice{}}
 	for _, price := range prices {
 		lookup.prices[price.Model] = price
 	}
-	return testutil.NewCostServiceWithPrices(t, lookup)
+	return shared.NewRunCostService(lookup)
 }
 
 func requireCostClose(t *testing.T, name string, expected float64, actual float64) {
@@ -59,7 +51,7 @@ func requireCostClose(t *testing.T, name string, expected float64, actual float6
 // T1: the demo numbers. Run "a" costs 0.4703936. Run "a-lint-repair" resumes it and costs 0.629404 on its own,
 // while the session total is 1.0997976. The SDK figures (0.4703936 and 1.0997976) are cumulative and never used as the run cost.
 func TestPriceRunOfTheDemoResumedSessionSplitsRunAndSessionCost(t *testing.T) {
-	service := newTestRunCostService(t, opusListPrice())
+	service := newTestRunCostService(opusListPrice())
 	firstRun := types.Usage{
 		Model: "claude-opus-5-5", InputTokens: 55093, OutputTokens: 11879, CacheReadTokens: 62208, CostUSD: 0.4703936,
 		SessionModels: []types.SessionModelUsage{{Model: "claude-opus-5-5", InputTokens: 55093, OutputTokens: 11879, CacheReadTokens: 62208}},
@@ -84,7 +76,7 @@ func TestPriceRunOfTheDemoResumedSessionSplitsRunAndSessionCost(t *testing.T) {
 
 // T2: Qwen tokens with a known Qwen price give that price, never the SDK figure.
 func TestPriceRunOfANonClaudeModelUsesItsOwnListPrice(t *testing.T) {
-	service := newTestRunCostService(t, qwenListPrice(), opusListPrice())
+	service := newTestRunCostService(qwenListPrice(), opusListPrice())
 	usage := types.Usage{Model: "qwen/qwen4-35b-a3b", InputTokens: 1000000, OutputTokens: 500000, CacheReadTokens: 2000000, CostUSD: 9.99}
 
 	priced := service.PriceRun(usage, nil)
@@ -109,7 +101,7 @@ func TestPriceRunWithoutAPriceOrTokensIsUnknown(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			service := newTestRunCostService(t, qwenListPrice())
+			service := newTestRunCostService(qwenListPrice())
 
 			priced := service.PriceRun(testCase.usage, nil)
 
@@ -153,7 +145,7 @@ func TestPriceRunCountsHelperModelsAndSubtractsSavedTotals(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			service := newTestRunCostService(t, opusListPrice(), helperPrice)
+			service := newTestRunCostService(opusListPrice(), helperPrice)
 			usage := types.Usage{Model: "claude-opus-5-5", InputTokens: 1, SessionModels: testCase.session}
 			var savedRecord *types.SessionRecord
 			if testCase.saved != nil {
@@ -170,7 +162,7 @@ func TestPriceRunCountsHelperModelsAndSubtractsSavedTotals(t *testing.T) {
 
 // T3: without session models the usage is priced as it is, and the session cost equals the run cost.
 func TestPriceRunWithoutSessionModelsUsesTheUsageAsItIs(t *testing.T) {
-	service := newTestRunCostService(t, opusListPrice())
+	service := newTestRunCostService(opusListPrice())
 	usage := types.Usage{Model: "claude-opus-5-5", InputTokens: 1000000, CacheWriteTokens: 1000000}
 
 	priced := service.PriceRun(usage, nil)

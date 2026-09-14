@@ -23,7 +23,6 @@ func ToSimulationDTO(run *verifymodels.SimulationRun) simulatedtos.SimulationDTO
 		Seed:       run.Seed,
 		Faults:     run.Faults,
 		Status:     string(run.Layer.Status),
-		ExitCode:   run.HarnessExitCode,
 		Metrics:    map[string]string{},
 		Timeline:   []string{},
 		Assertions: []simulatedtos.SimulationAssertionDTO{},

@@ -15,7 +15,6 @@ import (
 
 	"harness_cli/internal/adapters/coreadapters"
 	"harness_cli/internal/apperrors/builderrors"
-	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/assets"
 	"harness_cli/internal/models/buildmodels"
 	"harness_cli/internal/models/designmodels"
@@ -282,7 +281,7 @@ func TestExportFrameworkFails(t *testing.T) {
 		{
 			name: "unknown framework", framework: "cobol",
 			arrange: func(t *testing.T, fixture *exportServiceFixture) { t.Helper() },
-			check:   func(err error) bool { var target *sharederrors.ErrUnknownFramework; return errors.As(err, &target) },
+			check:   func(err error) bool { var target *builderrors.ErrUnknownFramework; return errors.As(err, &target) },
 		},
 		{
 			name: "invalid twice", framework: "python",
@@ -501,7 +500,7 @@ func TestCheckFrameworkCanExport(t *testing.T) {
 		{name: "crewai compiles", framework: "crewai", wantChecked: []string{"crewai"}, check: func(err error) bool { return err == nil }},
 		{name: "agent-sdk refuses the spec", framework: "agent-sdk", compileRefusal: refusal, wantChecked: []string{"agent-sdk"}, check: func(err error) bool { return errors.Is(err, refusal) }},
 		{name: "unknown framework", framework: "cobol", check: func(err error) bool {
-			var target *sharederrors.ErrUnknownFramework
+			var target *builderrors.ErrUnknownFramework
 			return errors.As(err, &target)
 		}},
 	}

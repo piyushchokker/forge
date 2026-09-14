@@ -1,7 +1,5 @@
 package researchmodels
 
-import "harness_cli/internal/models/sharedmodels"
-
 // CurrentGapListSchemaVersion is the version of research/gaps.json.
 const CurrentGapListSchemaVersion = 1
 
@@ -34,7 +32,6 @@ type Gap struct {
 
 // GapList is what Forge saves in research/gaps.json.
 type GapList struct {
-	SchemaVersion int                         `json:"schema_version"`
-	Target        *sharedmodels.ProductTarget `json:"target,omitempty"` // the framework this research is about
-	Gaps          []Gap                       `json:"gaps"`
+	SchemaVersion int   `json:"schema_version"`
+	Gaps          []Gap `json:"gaps"`
 }

@@ -18,7 +18,6 @@ import (
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/models/verifymodels"
 	"harness_cli/internal/repositories/verifyrepositories"
-	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
@@ -37,7 +36,6 @@ type acceptanceService struct {
 	simulationOutputReader types.SimulationOutputReader
 	acceptanceRepository   types.AcceptanceRepository
 	secretScanner          types.SecretScanner
-	frameworkChangeService types.FrameworkChangeService // required: nil makes every use an error
 	logger                 *slog.Logger
 	currentTime            func() time.Time
 }
@@ -48,15 +46,13 @@ type acceptanceAnswer struct {
 	reason  string
 }
 
-// NewAcceptanceService is the factory for AcceptanceService. A nil secretScanner means the built-in scanner, a nil
-// frameworkChangeService no framework check.
+// NewAcceptanceService is the factory for AcceptanceService. A nil secretScanner means the built-in scanner.
 func NewAcceptanceService(
 	phaseService types.PhaseService,
 	reportRepository types.ReportRepository,
 	simulationOutputReader types.SimulationOutputReader,
 	acceptanceRepository types.AcceptanceRepository,
 	secretScanner types.SecretScanner,
-	frameworkChangeService types.FrameworkChangeService,
 	logger *slog.Logger,
 	currentTime func() time.Time,
 ) types.AcceptanceService {
@@ -66,7 +62,6 @@ func NewAcceptanceService(
 		simulationOutputReader: simulationOutputReader,
 		acceptanceRepository:   acceptanceRepository,
 		secretScanner:          secretScanner,
-		frameworkChangeService: frameworkChangeService,
 		logger:                 logger,
 		currentTime:            currentTime,
 	}
@@ -107,7 +102,7 @@ func (service *acceptanceService) CollectAcceptance(ctx context.Context, simulat
 		"representative_count", result.RepresentativeCount, "edge_count", result.EdgeCount)
 
 	// 5. Make sure the simulate phase is running before asking anything.
-	if err := service.makeSureSimulatePhaseIsRunning(ctx); err != nil {
+	if err := service.makeSureSimulatePhaseIsRunning(); err != nil {
 		return verifymodels.AcceptanceResult{}, err
 	}
 
@@ -274,15 +269,14 @@ func cutTextToBytes(text string, maximumBytes int) string {
 	return text[:cutAt] + TruncationSuffix
 }
 
-// makeSureSimulatePhaseIsRunning starts the simulate phase unless it is already running. The phase start checks the
-// framework; a phase that is already running is checked here.
-func (service *acceptanceService) makeSureSimulatePhaseIsRunning(ctx context.Context) error {
+// makeSureSimulatePhaseIsRunning starts the simulate phase unless it is already running.
+func (service *acceptanceService) makeSureSimulatePhaseIsRunning() error {
 	state, err := service.phaseService.CurrentState()
 	if err != nil {
 		return err
 	}
 	if state.Phases[sharedmodels.PhaseSimulate].Status == sharedmodels.PhaseStatusRunning {
-		return intake.CheckFrameworkAndSpec(ctx, service.frameworkChangeService)
+		return nil
 	}
 	return service.phaseService.StartPhase(sharedmodels.PhaseSimulate)
 }

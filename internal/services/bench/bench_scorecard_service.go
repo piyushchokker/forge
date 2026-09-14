@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"path/filepath"
@@ -505,7 +504,7 @@ func scorecardAnySourceSupports(sources []types.SourceCheck) bool {
 }
 
 // scoreOracle evaluates every oracle check on the simulation ledger (R12).
-// Without a simulation run, or when its layer did not pass, every check counts as failed.
+// Without a simulation run every check counts as failed.
 func scoreOracle(taskRow *benchmodels.ScorecardTask, task *benchmodels.BenchTask, evidence *scorecardTaskEvidence) error {
 	checks := task.StateOracle.Checks
 	passedCount := 0
@@ -522,9 +521,6 @@ func scoreOracle(taskRow *benchmodels.ScorecardTask, task *benchmodels.BenchTask
 	}
 	taskRow.OracleChecks = NewScorecardRate(passedCount, len(checks))
 	taskRow.OracleSuccess = len(checks) > 0 && passedCount == len(checks)
-	if len(checks) > 0 && evidence.simulationRun != nil && !simulationLayerPassed(evidence.simulationRun) {
-		taskRow.OracleReason = fmt.Sprintf("the simulation layer did not pass (%s), so its ledger proves nothing", evidence.simulationRun.Layer.Status)
-	}
 	return nil
 }
 
@@ -535,7 +531,7 @@ func oracleCheckPasses(taskID string, check benchmodels.BenchOracleCheck, eviden
 		return false, bencherrors.NewErrScorecardOracleRuleInvalid(taskID, check.ID, check.Rule)
 	}
 	run := evidence.simulationRun
-	if run == nil || !simulationLayerPassed(run) {
+	if run == nil {
 		return false, nil
 	}
 	// The guards already blocked every task whose time zone does not load, so the location is set here.
@@ -543,12 +539,6 @@ func oracleCheckPasses(taskID string, check benchmodels.BenchOracleCheck, eviden
 	window := types.SimulationWindow{Start: run.Start, End: run.End, Location: location}
 	outcome := simulate.EvaluateLedgerRules(rules, scorecardLedgerEntriesOf(evidence.ledger, check), window)
 	return outcome.Status == sharedmodels.CheckStatusPass, nil
-}
-
-// simulationLayerPassed reports whether the ledger of a run can be trusted: a run that failed may have an empty ledger,
-// on which rules such as "no emails on weekends" hold without any proof (feature 012, D35).
-func simulationLayerPassed(run *verifymodels.SimulationRun) bool {
-	return run.Layer.Status == sharedmodels.CheckStatusPass
 }
 
 // scorecardLedgerEntriesOf keeps the ledger entries of the check's connector and operation.

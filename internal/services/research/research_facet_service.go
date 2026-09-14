@@ -157,7 +157,7 @@ func (service *researchFacetService) RunFacets(ctx context.Context, intent *inta
 	// 3. Load research/facets.json, or start a new one for this intent.
 	// 4. Finish an append of claims that a crash interrupted.
 	now := service.currentTime().UTC()
-	progress, err := service.loadProgressAndFinishAppend(intent, now)
+	progress, err := service.loadProgressAndFinishAppend(intent.Signature.ContentHash, now)
 	if err != nil {
 		return nil, service.logResearchFailure(err)
 	}
@@ -203,8 +203,8 @@ func (service *researchFacetService) loadSafeResearcherProfile() (types.Research
 
 // loadProgressAndFinishAppend loads research/facets.json (or starts a new one) and finishes an append of claims
 // that a crash interrupted.
-func (service *researchFacetService) loadProgressAndFinishAppend(intent *intakemodels.IntentContract, now time.Time) (*researchmodels.FacetProgress, error) {
-	progress, err := service.loadOrStartFacetProgress(intent, now)
+func (service *researchFacetService) loadProgressAndFinishAppend(contentHash string, now time.Time) (*researchmodels.FacetProgress, error) {
+	progress, err := service.loadOrStartFacetProgress(contentHash, now)
 	if err != nil {
 		return nil, err
 	}
@@ -842,7 +842,6 @@ func researchClaimNumber(identifier string) (int, bool) {
 func (service *researchFacetService) logFacetResults(progress *researchmodels.FacetProgress) {
 	totalClaims := 0
 	totalCostUSD := 0.0
-	totalQuality := sharedmodels.CostQuality{}
 	for _, record := range progress.Facets {
 		service.logger.Info("research facet",
 			"facet", record.Facet, "run_id", record.RunID, "status", record.Status,
@@ -850,10 +849,8 @@ func (service *researchFacetService) logFacetResults(progress *researchmodels.Fa
 			"has_unknown_cost", record.HasUnknownCost, "cost_is_estimate", record.CostIsEstimate)
 		totalClaims += record.ClaimCount
 		totalCostUSD += record.CostUSD
-		totalQuality = shared.MergeCostQuality(totalQuality, record.CostQuality)
 	}
-	service.logger.Info("research facets finished", "facet_count", len(progress.Facets), "claims", totalClaims, "cost_usd", totalCostUSD,
-		"has_unknown_cost", totalQuality.HasUnknownCost, "cost_is_estimate", totalQuality.CostIsEstimate)
+	service.logger.Info("research facets finished", "facet_count", len(progress.Facets), "claims", totalClaims, "cost_usd", totalCostUSD)
 }
 
 // anyFacetHasStatus reports whether at least one facet has the status.

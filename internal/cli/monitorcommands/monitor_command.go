@@ -79,12 +79,8 @@ func printMonitorReportText(output io.Writer, reportDTO monitordtos.MonitorRepor
 	fmt.Fprintf(output, monitorAlertsFormat, reportDTO.AlertsWritten)
 }
 
-// monitorShownValue is the check's value. An unknown check also shows its message, and only the message when it has
-// no value.
+// monitorShownValue is the check's value, or its message when the check is unknown (it has no value to show).
 func monitorShownValue(check monitordtos.MonitorCheckDTO) string {
-	if check.Status == monitormodels.MonitorStatusUnknown && check.Value != "" {
-		return check.Value + "; " + check.Message
-	}
 	if check.Status == monitormodels.MonitorStatusUnknown {
 		return check.Message
 	}

@@ -25,7 +25,6 @@ import (
 	"harness_cli/internal/models/intakemodels"
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/repositories/researchrepositories"
-	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
@@ -82,25 +81,24 @@ const (
 
 // DesignServiceImpl is the default DesignService implementation.
 type DesignServiceImpl struct {
-	phaseService           types.PhaseService
-	intentService          types.IntentService
-	researchRepository     types.ResearchRepository
-	specService            types.SpecService
-	specRepository         types.SpecRepository
-	variantRepository      types.VariantRepository
-	profileService         types.ProfileService
-	coreAdapter            types.CoreAdapter
-	eventSink              types.EventSink
-	specLintService        types.SpecLintService
-	lintRules              []types.Rule
-	specReviewService      types.SpecReviewService
-	costService            types.CostService
-	designScoringService   types.DesignScoringService
-	workingDirectory       string
-	logger                 *slog.Logger
-	clock                  func() time.Time
-	randomSource           io.Reader
-	frameworkChangeService types.FrameworkChangeService // required: nil makes every use an error
+	phaseService         types.PhaseService
+	intentService        types.IntentService
+	researchRepository   types.ResearchRepository
+	specService          types.SpecService
+	specRepository       types.SpecRepository
+	variantRepository    types.VariantRepository
+	profileService       types.ProfileService
+	coreAdapter          types.CoreAdapter
+	eventSink            types.EventSink
+	specLintService      types.SpecLintService
+	lintRules            []types.Rule
+	specReviewService    types.SpecReviewService
+	costService          types.CostService
+	designScoringService types.DesignScoringService
+	workingDirectory     string
+	logger               *slog.Logger
+	clock                func() time.Time
+	randomSource         io.Reader
 }
 
 // designRun is what every variant of one design run shares.
@@ -119,8 +117,7 @@ type acceptedProposal struct {
 	sessionIdentifier string
 	attempts          int
 	costUSD           float64
-	schemaNote        string // which schema names Forge corrected, for the user; "" for none
-	unknownCostTokens int    // tokens without a known price
+	unknownCostTokens int // tokens without a known price
 	costQuality       sharedmodels.CostQuality
 }
 
@@ -135,25 +132,24 @@ type lintedProposal struct {
 // NewDesignService builds the design service.
 func NewDesignService(dependencies types.DesignServiceDependencies) types.DesignService {
 	return &DesignServiceImpl{
-		phaseService:           dependencies.PhaseService,
-		intentService:          dependencies.IntentService,
-		researchRepository:     dependencies.ResearchRepository,
-		specService:            dependencies.SpecService,
-		specRepository:         dependencies.SpecRepository,
-		variantRepository:      dependencies.VariantRepository,
-		profileService:         dependencies.ProfileService,
-		coreAdapter:            dependencies.CoreAdapter,
-		eventSink:              dependencies.EventSink,
-		specLintService:        dependencies.SpecLintService,
-		lintRules:              dependencies.LintRules,
-		specReviewService:      dependencies.SpecReviewService,
-		costService:            dependencies.CostService,
-		designScoringService:   dependencies.DesignScoringService,
-		workingDirectory:       dependencies.WorkingDirectory,
-		logger:                 dependencies.Logger,
-		clock:                  dependencies.Clock,
-		randomSource:           dependencies.RandomSource,
-		frameworkChangeService: dependencies.FrameworkChangeService,
+		phaseService:         dependencies.PhaseService,
+		intentService:        dependencies.IntentService,
+		researchRepository:   dependencies.ResearchRepository,
+		specService:          dependencies.SpecService,
+		specRepository:       dependencies.SpecRepository,
+		variantRepository:    dependencies.VariantRepository,
+		profileService:       dependencies.ProfileService,
+		coreAdapter:          dependencies.CoreAdapter,
+		eventSink:            dependencies.EventSink,
+		specLintService:      dependencies.SpecLintService,
+		lintRules:            dependencies.LintRules,
+		specReviewService:    dependencies.SpecReviewService,
+		costService:          dependencies.CostService,
+		designScoringService: dependencies.DesignScoringService,
+		workingDirectory:     dependencies.WorkingDirectory,
+		logger:               dependencies.Logger,
+		clock:                dependencies.Clock,
+		randomSource:         dependencies.RandomSource,
 	}
 }
 
@@ -243,9 +239,9 @@ func (service *DesignServiceImpl) RunDesign(ctx context.Context, count int, prom
 	if err != nil {
 		return outcome, err
 	}
-	// 6. Pick the answered letter. pickVariant runs every pick check again.
+	// 6. Pick the answered letter. PickVariant runs every pick check again.
 	pickedLetter := firstAnswerValue(answer)
-	if err := service.pickVariant(ctx, pickedLetter); err != nil {
+	if err := service.PickVariant(pickedLetter); err != nil {
 		return outcome, err
 	}
 	outcome.Picked = pickedLetter
@@ -254,17 +250,8 @@ func (service *DesignServiceImpl) RunDesign(ctx context.Context, count int, prom
 
 // PickVariant makes one checked variant the project's spec.yaml and passes the design phase (forge design pick).
 func (service *DesignServiceImpl) PickVariant(letter string) error {
-	return service.pickVariant(context.Background(), letter)
-}
-
-// pickVariant is the pick itself, with every check; RunDesign uses it too.
-func (service *DesignServiceImpl) pickVariant(ctx context.Context, letter string) error {
 	// 1. Check the letter.
 	if err := guardVariantLetter(letter); err != nil {
-		return err
-	}
-	// Nobody can be asked here: another framework in config.json stops the pick.
-	if err := intake.CheckFramework(ctx, service.frameworkChangeService, nil); err != nil {
 		return err
 	}
 	// 2. Load the whole variant: its four JSON files and its spec.
@@ -378,9 +365,6 @@ func (service *DesignServiceImpl) LoadDesignInputs() (types.DesignInputs, error)
 	gaps, err := service.researchRepository.FindGaps()
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return types.DesignInputs{}, designInputLoadError(researchrepositories.ResearchGapsFile, err)
-	}
-	if err := guardResearchIsForTarget(gaps, intent); err != nil {
-		return types.DesignInputs{}, err
 	}
 	return types.DesignInputs{Intent: intent, Claims: claims, Reference: reference, Gaps: gaps}, nil
 }
@@ -527,7 +511,7 @@ func (service *DesignServiceImpl) proposeAndSaveVariant(ctx context.Context, run
 		return designmodels.DesignVariant{}, err
 	}
 	// 3. Save the spec as variants/<x>/spec.yaml, hash it and lint it.
-	linted, err := service.saveAndLintProposal(run, letter, accepted)
+	linted, err := service.saveAndLintProposal(letter, accepted)
 	if err != nil {
 		return designmodels.DesignVariant{}, err
 	}
@@ -556,13 +540,11 @@ func (service *DesignServiceImpl) proposeAndSaveVariant(ctx context.Context, run
 	if err := service.variantRepository.SaveVariantRecord(&record); err != nil {
 		return designmodels.DesignVariant{}, designerrors.NewErrSavingVariant(letter, service.variantRepository.VariantFilePath(letter, designVariantRecordFileName), err)
 	}
-	return designmodels.DesignVariant{Record: record, Spec: spec, Lint: lint, Review: review, Score: score, SchemaNote: accepted.schemaNote}, nil
+	return designmodels.DesignVariant{Record: record, Spec: spec, Lint: lint, Review: review, Score: score}, nil
 }
 
-// saveAndLintProposal saves an accepted proposal's spec, hashes it and lints it. The target is copied from the signed
-// intent over whatever the architect wrote: a model never sets it.
-func (service *DesignServiceImpl) saveAndLintProposal(run designRun, letter string, accepted acceptedProposal) (lintedProposal, error) {
-	accepted.proposal.Spec.Target = run.inputs.Intent.Target
+// saveAndLintProposal saves an accepted proposal's spec, hashes it and lints it.
+func (service *DesignServiceImpl) saveAndLintProposal(letter string, accepted acceptedProposal) (lintedProposal, error) {
 	specPath, specHash, err := service.saveVariantSpec(letter, accepted.proposal.Spec)
 	if err != nil {
 		return lintedProposal{}, err
@@ -591,7 +573,7 @@ func (service *DesignServiceImpl) repairLintErrors(ctx context.Context, run desi
 		return lintedProposal{}, err
 	}
 	style := variantStyleForLetter(letter)
-	proposal, schemaNote, problems := service.checkProposal(result, letter, style)
+	proposal, problems := service.checkProposal(result, letter, style)
 	if len(problems) > 0 {
 		service.logger.Warn("design lint repair rejected", "run_id", run.runIdentifier, "letter", letter, "problems", len(problems))
 		return linted, nil
@@ -599,8 +581,8 @@ func (service *DesignServiceImpl) repairLintErrors(ctx context.Context, run desi
 	repaired := acceptedProposal{proposal: proposal, sessionIdentifier: sessionToResume(result, request),
 		attempts: linted.accepted.attempts + 1, costUSD: linted.accepted.costUSD + result.Usage.CostUSD,
 		unknownCostTokens: linted.accepted.unknownCostTokens + shared.UnknownCostTokensOf(result.Usage),
-		costQuality:       shared.MergeCostQuality(linted.accepted.costQuality, shared.CostQualityOf(result.Usage)), schemaNote: schemaNote}
-	return service.saveAndLintProposal(run, letter, repaired)
+		costQuality:       shared.MergeCostQuality(linted.accepted.costQuality, shared.CostQualityOf(result.Usage))}
+	return service.saveAndLintProposal(letter, repaired)
 }
 
 // lintErrorProblems turns each lint error finding into one "<rule id> <path>: <message>" line for the repair prompt.
@@ -669,11 +651,10 @@ func (service *DesignServiceImpl) proposeVariant(ctx context.Context, run design
 		costQuality = shared.MergeCostQuality(costQuality, shared.CostQualityOf(result.Usage))
 		attemptSession := sessionToResume(result, request)
 		var proposal designmodels.VariantProposal
-		var schemaNote string
-		proposal, schemaNote, problems = service.checkProposal(result, letter, style)
+		proposal, problems = service.checkProposal(result, letter, style)
 		if len(problems) == 0 {
 			return acceptedProposal{proposal: proposal, sessionIdentifier: attemptSession, attempts: attempt,
-				costUSD: totalCostUSD, unknownCostTokens: unknownCostTokens, costQuality: costQuality, schemaNote: schemaNote}, nil
+				costUSD: totalCostUSD, unknownCostTokens: unknownCostTokens, costQuality: costQuality}, nil
 		}
 		service.logger.Warn("design proposal rejected", "run_id", run.runIdentifier, "letter", letter, "attempt", attempt, "problems", len(problems))
 		repairPrompt, err := buildRepairPrompt(letter, problems)
@@ -733,21 +714,14 @@ func buildRepairPrompt(letter string, problems []string) (string, error) {
 	return prompt.String(), nil
 }
 
-// checkProposal decodes and checks one proposal run in the §4.5 order and returns every problem found (R09). Schema
-// names are corrected first, so lint, the saved spec and the build all see the same names; the second value is the
-// line that tells the user about it ("" for none). Two names that would become equal are a problem for the repair.
-func (service *DesignServiceImpl) checkProposal(result types.AgentRunResult, letter string, style string) (designmodels.VariantProposal, string, []string) {
+// checkProposal decodes and checks one proposal run in the §4.5 order and returns every problem found (R09).
+func (service *DesignServiceImpl) checkProposal(result types.AgentRunResult, letter string, style string) (designmodels.VariantProposal, []string) {
 	problems := []string{}
-	schemaNote := ""
 	proposal, decodeProblem := decodeProposal(result.StructuredOutputJSON)
 	if decodeProblem != "" {
 		problems = append(problems, decodeProblem)
 	}
 	if decodeProblem == "" {
-		correctedSpec, schemaRenames, schemaNameProblems := NormalizeSchemaNames(proposal.Spec)
-		proposal.Spec = correctedSpec
-		schemaNote = DescribeSchemaRenames(schemaRenames)
-		problems = append(problems, proposalSpecProblemTexts(schemaNameProblems)...)
 		problems = append(problems, checkProposalHeader(proposal, letter, style)...)
 		problems = append(problems, checkProposalText(proposal)...)
 		problems = append(problems, service.checkProposalSpec(proposal.Spec)...)
@@ -756,7 +730,7 @@ func (service *DesignServiceImpl) checkProposal(result types.AgentRunResult, let
 	if result.StopReason != coreadapters.StopReasonCompleted {
 		problems = append(problems, "the run stopped: "+result.StopReason)
 	}
-	return proposal, schemaNote, problems
+	return proposal, problems
 }
 
 // decodeProposal decodes the structured output strictly: one object, no unknown field, nothing after it.
@@ -838,13 +812,8 @@ func (service *DesignServiceImpl) checkProposalSpec(spec *designmodels.WorkflowS
 	if spec == nil {
 		return []string{"spec is missing"}
 	}
-	return proposalSpecProblemTexts(service.specService.CheckSpec(spec))
-}
-
-// proposalSpecProblemTexts writes each spec problem as one "spec: <path>: <message>" line for the repair prompt.
-func proposalSpecProblemTexts(specProblems []designmodels.SpecValidationProblem) []string {
 	problems := []string{}
-	for _, specProblem := range specProblems {
+	for _, specProblem := range service.specService.CheckSpec(spec) {
 		problems = append(problems, "spec: "+specProblem.Path+": "+specProblem.Message)
 	}
 	return problems

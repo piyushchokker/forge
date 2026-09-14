@@ -20,7 +20,6 @@ import (
 	"harness_cli/internal/requests"
 	"harness_cli/internal/services/build"
 	"harness_cli/internal/services/design"
-	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/services/simulate"
 	"harness_cli/internal/types"
@@ -93,8 +92,8 @@ func (service *verifyService) RunVerification(ctx context.Context, request reque
 		return types.VerifyOutcome{}, err
 	}
 
-	// 2. A full run starts the verify phase, which needs the build phase passed. The framework must be the signed one.
-	if err := service.startVerifyPhase(ctx, run); err != nil {
+	// 2. A full run starts the verify phase, which needs the build phase passed.
+	if err := service.startVerifyPhase(run); err != nil {
 		return types.VerifyOutcome{}, err
 	}
 
@@ -171,13 +170,12 @@ func (service *verifyService) loadVerifyRun(request requests.VerifyRequest) (*ve
 	return run, nil
 }
 
-// startVerifyPhase starts the verify phase on a full run only (R05, D04) and notes why a partial run never does. The
-// phase start checks the framework; a partial run checks it here.
-func (service *verifyService) startVerifyPhase(ctx context.Context, run *verifyRun) error {
+// startVerifyPhase starts the verify phase on a full run only (R05, D04) and notes why a partial run never does.
+func (service *verifyService) startVerifyPhase(run *verifyRun) error {
 	service.logger.Info("verify started", "top_layer", run.topLayer, "scoped_count", len(run.request.ScopedNodeIDs), "full", run.request.Full)
 	if !run.request.IsFullRun() {
 		run.runNotes = append(run.runNotes, verifyPartialRunNote(run.request))
-		return intake.CheckFrameworkAndSpec(ctx, service.dependencies.FrameworkChangeService)
+		return nil
 	}
 	if err := service.dependencies.PhaseService.StartPhase(sharedmodels.PhaseVerify); err != nil {
 		service.logger.Error("could not start the verify phase", "error", err)
@@ -237,9 +235,6 @@ func lintLayerResult(lintReport designmodels.LintReport, lintFailed bool) verify
 	layer := verifymodels.LayerResult{Status: sharedmodels.CheckStatusPass, Rules: lintReport.RulesRun}
 	errorCount := 0
 	for _, finding := range lintReport.Findings {
-		if finding.Severity == designmodels.LintSeverityWarning {
-			layer.Notes = append(layer.Notes, shared.LintWarningLine(finding))
-		}
 		if finding.Severity == designmodels.LintSeverityWarning && layer.Status == sharedmodels.CheckStatusPass {
 			layer.Status = sharedmodels.CheckStatusWarn
 		}
@@ -698,7 +693,6 @@ func (service *verifyService) buildVerifyReport(run *verifyRun) *verifymodels.Ve
 	report := &verifymodels.VerifyReport{
 		SchemaVersion:   verifymodels.CurrentVerifyReportSchemaVersion,
 		Workflow:        run.spec.ID,
-		Target:          run.intent.Target,
 		SpecHash:        run.specHash,
 		MandatoryLayers: MandatoryVerifyLayers(run.topLayer, run.fastPath, run.dataEdges),
 		Layers:          run.layers,

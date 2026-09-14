@@ -269,8 +269,7 @@ func TestRunNewRunsEveryPhaseInOrderAndNeverDeploys(t *testing.T) {
 	if len(fixture.intakeService.intakeRequests) != 1 || !reflect.DeepEqual(fixture.intakeService.intakeRequests[0], expectedIntakeRequest) {
 		t.Errorf("expected intake request %+v, got %+v", expectedIntakeRequest, fixture.intakeService.intakeRequests)
 	}
-	// The person said yes to a question that named typescript, so signing for typescript does not ask again (D89, F1).
-	expectedSignRequest := requests.SignIntentRequest{SignedBy: requests.DefaultSignerName, Prompter: fixture.prompter, ConfirmedFramework: "typescript"}
+	expectedSignRequest := requests.SignIntentRequest{SignedBy: requests.DefaultSignerName}
 	if len(fixture.intakeService.signRequests) != 1 || fixture.intakeService.signRequests[0] != expectedSignRequest {
 		t.Errorf("expected sign request %+v, got %+v", expectedSignRequest, fixture.intakeService.signRequests)
 	}
@@ -1275,10 +1274,8 @@ func TestRunNewSignQuestionIsAConfirmWithDefaultNo(t *testing.T) {
 			if question.Text != pipelineSignQuestionText {
 				t.Errorf("expected text %q, got %q", pipelineSignQuestionText, question.Text)
 			}
-			// The fixture's check service names typescript; every sign question starts with that line.
-			expectedWhyStart := "Framework: typescript (from your login) · " + testCase.expectedWhyPrefix
-			if !strings.HasPrefix(question.Why, expectedWhyStart) {
-				t.Errorf("expected why to start with %q, got %q", expectedWhyStart, question.Why)
+			if !strings.HasPrefix(question.Why, testCase.expectedWhyPrefix) {
+				t.Errorf("expected why to start with %q, got %q", testCase.expectedWhyPrefix, question.Why)
 			}
 		})
 	}

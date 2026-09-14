@@ -17,7 +17,6 @@ import { runAgent, upstreamSdkMessage } from "./agent_runner.ts";
 import type { RunOutcome } from "./agent_runner.ts";
 import { toAgentRunResult } from "./result_mapper.ts";
 import { UsageTracker } from "./usage_tracker.ts";
-import type { PolicyPlaces } from "./telemetry_settings.ts";
 import { gateTimeoutMilliseconds } from "./tool_gate.ts";
 
 // agentCapabilities are the methods this host announces when the SDK loaded.
@@ -30,7 +29,7 @@ const protocolMethods = ["agent.run", "agent.fork", "agent.abort", "text.extract
 // defaultShutdownWaitMilliseconds is how long shutdown and stdin end wait for aborted runs to answer (D19).
 export const defaultShutdownWaitMilliseconds = 1000;
 
-// HostDependencies are what the host needs; the two wait times and policyPlaces are for tests.
+// HostDependencies are what the host needs; the two wait times are for tests.
 export type HostDependencies = {
   sdkLoad: AgentSdkLoad;
   clock: () => Date;
@@ -40,7 +39,6 @@ export type HostDependencies = {
   stopReading: () => void;
   gateTimeoutMilliseconds?: number;
   shutdownWaitMilliseconds?: number;
-  policyPlaces?: PolicyPlaces;
 };
 
 // RunningRun is one agent.run that has not been answered yet.
@@ -224,7 +222,6 @@ export class SidecarHost {
         abortController: runningRun.abortController,
         usageTracker: runningRun.usageTracker,
         gateTimeoutMilliseconds: this.gateTimeout(),
-        policyPlaces: this.dependencies.policyPlaces,
       });
     } catch (error) {
       this.logger.error("run failed", { id, run_id: request.run_id, error: errorName(error) });

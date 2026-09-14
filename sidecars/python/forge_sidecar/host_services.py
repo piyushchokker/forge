@@ -5,11 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
-
-from forge_sidecar.telemetry_settings import PolicyPlaces, policy_places_of_system
 
 if TYPE_CHECKING:
     # Only for type hints: importing sdk_loader at run time would make an import cycle.
@@ -57,8 +55,6 @@ class HostServices:
     running_runs: dict[str, RunHandle]
     gate_timeout_seconds: float = 5.0
     shutdown_wait_seconds: float = 1.0
-    # Where an administrator's settings are; None when this system has a place Forge cannot read.
-    policy_places: PolicyPlaces | None = field(default_factory=policy_places_of_system)
 
 
 def request_run_abort(handle: RunHandle, abort_reason: str, gate_deny_reason: str) -> bool:

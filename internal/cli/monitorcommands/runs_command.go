@@ -103,8 +103,7 @@ func printRunListText(output io.Writer, runListDTO deploydtos.RunListDTO) {
 	}
 }
 
-// runsRowText is "run-… succeeded schedule canary 2026-11-30T12:00:02Z", with the error code and the reason of a refused run
-// at the end when set.
+// runsRowText is "run-… succeeded schedule canary 2026-11-30T12:00:02Z", with the error code at the end when set.
 func runsRowText(runRow deploydtos.RunRowDTO) string {
 	parts := []string{runRow.RunID, runRow.Status, runRow.Trigger}
 	if runRow.Canary {
@@ -114,11 +113,7 @@ func runsRowText(runRow deploydtos.RunRowDTO) string {
 	if runRow.ErrorCode != "" {
 		parts = append(parts, runRow.ErrorCode)
 	}
-	text := strings.Join(parts, " ")
-	if runRow.Reason != "" {
-		text += ": " + runRow.Reason
-	}
-	return sharedcommands.StatusPrintableText(text)
+	return sharedcommands.StatusPrintableText(strings.Join(parts, " "))
 }
 
 // runsOutcomeText is the one line `runs start`, `approve` and `reject` print about a run:
