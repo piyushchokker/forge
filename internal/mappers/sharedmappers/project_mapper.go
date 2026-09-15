@@ -59,8 +59,6 @@ func ToProjectStatusDTO(state *sharedmodels.ProjectState) shareddtos.ProjectStat
 		UnknownCostTokens:  state.UnknownCostTokens,
 		HasUnknownCost:     state.HasUnknownCost,
 		CostIsEstimate:     state.CostIsEstimate,
-		CodexCalls:         state.CodexCalls,
-		CodexTokens:        state.CodexTokens,
 		Phases:             toPhaseStatusDTOs(state),
 		Gates:              toGateDecisionDTOs(state.Gates),
 	}

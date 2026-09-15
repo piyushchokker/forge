@@ -147,20 +147,6 @@ func (phase *buildServiceFakePhaseService) AddUnknownCostTokens(tokens int) erro
 	return nil
 }
 
-// AddCodexUsage is the same for one Codex call.
-func (phase *buildServiceFakePhaseService) AddCodexUsage(tokens int) error {
-	phase.callLog.add("AddCodexUsage")
-	return nil
-}
-
-// ContinuePhase changes nothing, like the real one.
-func (*buildServiceFakePhaseService) ContinuePhase(sharedmodels.ProjectPhase) error { return nil }
-
-// CancelPhase is the same as BlockPhase: both stop the phase with a reason.
-func (phase *buildServiceFakePhaseService) CancelPhase(phaseToCancel sharedmodels.ProjectPhase, reason string) error {
-	return phase.BlockPhase(phaseToCancel, reason)
-}
-
 // buildServiceFakeSpecService returns a fixed spec or error.
 type buildServiceFakeSpecService struct {
 	types.SpecService
@@ -233,6 +219,7 @@ type buildServiceFakeCompileService struct {
 	spec           *designmodels.WorkflowSpec
 	memoryStore    *storage.MemoryFileStore
 	specHash       string
+	warnings       []string      // the warnings the fake compile result carries
 	errorsByCall   map[int]error // 1-based call number → error
 	calls          int
 	targetNames    []string
@@ -257,7 +244,7 @@ func (service *buildServiceFakeCompileService) Compile(ctx context.Context, targ
 	return buildmodels.CompileResult{
 		Target: buildmodels.CompileTargetTypeScript, OutDirectory: buildServiceTestProjectDirectory,
 		TemplatedFiles: 48, LLMFiles: 3, LLMOwnedFiles: []string{}, KeptFiles: []string{},
-		SpecHash: service.specHash, SpecID: service.spec.ID, NodeCount: len(service.spec.Nodes), Checked: true,
+		SpecHash: service.specHash, SpecID: service.spec.ID, NodeCount: len(service.spec.Nodes), Checked: true, Warnings: service.warnings,
 	}, nil
 }
 
@@ -915,6 +902,21 @@ func TestBuildStopsOnCompileOrTestGenerationErrors(t *testing.T) {
 				t.Errorf("expected no gate and no completion, got %v", fixture.callLog.calls)
 			}
 		})
+	}
+}
+
+// 012 slice 8 review 2, R02: the warnings of the compile result go into the build result.
+func TestBuildResultCarriesTheWarningsOfTheCompile(t *testing.T) {
+	fixture := newBuildServiceFixture(t, buildServiceXPostingSpec())
+	fixture.compileService.warnings = []string{"nodes[1].on_fail: on_fail will be ignored"}
+
+	result, err := fixture.run()
+
+	if err != nil {
+		t.Fatalf("expected a passing build, got %v", err)
+	}
+	if !reflect.DeepEqual(result.Warnings, []string{"nodes[1].on_fail: on_fail will be ignored"}) {
+		t.Errorf("expected the warning in the build result, got %v", result.Warnings)
 	}
 }
 

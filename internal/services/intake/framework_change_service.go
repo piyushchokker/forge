@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"harness_cli/internal/adapters/eventadapters"
-	"harness_cli/internal/adapters/prompteradapters"
 	"harness_cli/internal/apperrors/intakeerrors"
 	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/models/designmodels"
@@ -427,7 +425,7 @@ func askToSignForFramework(ctx context.Context, prompter types.Prompter, signedF
 
 // askPersonToConfirm asks a yes/no question that only a person can answer yes: without one the answer is no.
 func askPersonToConfirm(ctx context.Context, prompter types.Prompter, question sharedmodels.Question) (bool, error) {
-	if !prompteradapters.AsksPerson(prompter) {
+	if !AsksPerson(prompter) {
 		return false, nil
 	}
 	answer, err := prompter.Ask(question)
@@ -441,6 +439,12 @@ func askPersonToConfirm(ctx context.Context, prompter types.Prompter, question s
 	return len(answer.Values) == 1 && answer.Values[0] == sharedmodels.ConfirmAnswerYes, nil
 }
 
+// AsksPerson reports whether a person reads the prompter's questions. A prompter that does not say so has none.
+func AsksPerson(prompter types.Prompter) bool {
+	personPrompter, saysWhoAnswers := prompter.(types.PersonPrompter)
+	return saysWhoAnswers && personPrompter.AsksPerson()
+}
+
 // signForFramework starts intake again (this makes every later phase stale), then saves the contract with its new
 // target and signature and passes the gate. A crash in between leaves intake running, so no stage can start.
 func (service *frameworkChangeService) signForFramework(ctx context.Context, intent *intakemodels.IntentContract, framework string) error {
@@ -448,7 +452,7 @@ func (service *frameworkChangeService) signForFramework(ctx context.Context, int
 		return err
 	}
 	signedBy := intent.Signature.SignedBy
-	setFramework(intent, framework)
+	SetFramework(intent, framework)
 	contentHash, err := service.intake.dependencies.IntentService.IntentHash(intentWithoutSignature(intent))
 	if err != nil {
 		return err
@@ -469,19 +473,7 @@ func (service *frameworkChangeService) emitLine(line string) error {
 	if err != nil {
 		return err
 	}
-	return EmitNotice(service.intake.dependencies.EventSink, runID, service.intake.currentTime(), line)
-}
-
-// EmitNotice sends one line that Forge itself says to the person (not a model) to the event sink. Every notice of the
-// framework check and of research uses it.
-func EmitNotice(sink types.EventSink, runID string, at time.Time, text string) error {
-	event, err := eventadapters.NewEvent(runID, eventadapters.EventTypeAssistantText, types.AssistantTextData{Text: text, Notice: true})
-	if err != nil {
-		return err
-	}
-	event.At = at
-	event.SchemaVersion = eventadapters.CurrentEventSchemaVersion
-	return sink.Emit(event)
+	return shared.EmitNotice(service.intake.dependencies.EventSink, runID, service.intake.currentTime(), line)
 }
 
 // uncheckedFrameworkService is the explicit "no framework check": every check passes. Only a deploy that restores the
