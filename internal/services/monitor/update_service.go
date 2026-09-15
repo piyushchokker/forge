@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"harness_cli/internal/adapters/eventadapters"
 	"harness_cli/internal/apperrors/deployerrors"
 	"harness_cli/internal/apperrors/monitorerrors"
 	"harness_cli/internal/models/deploymodels"
@@ -840,7 +839,6 @@ func (service *UpdateServiceImpl) repairProposal(ctx context.Context, run *updat
 	if sessionID == "" {
 		return monitorerrors.NewErrUpdateProposalInvalid(limitUpdateProblems(problems))
 	}
-	eventadapters.EmitRepair(service.Dependencies.EventSink, run.record.UpdateID, "update proposal: "+problems[0], 1)
 	repairResult, err := service.runArchitect(ctx, run, architect, buildUpdateRepairPrompt(problems), sessionID)
 	if err != nil {
 		return err

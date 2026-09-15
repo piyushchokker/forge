@@ -459,8 +459,7 @@ func newGapRunID(now time.Time) (string, error) {
 func (service *gapService) runGapAnalysisCall(ctx context.Context, request types.AgentRunRequest) (json.RawMessage, error) {
 	callContext, cancelCall := context.WithTimeout(ctx, service.gapCallTimeout())
 	defer cancelCall()
-	result, err := shared.RunHelperModel(callContext, service.dependencies.CoreAdapter, request, types.ModelRoleGapAnalysis,
-		service.dependencies.EventSink, service.currentTime)
+	result, err := service.dependencies.CoreAdapter.Run(callContext, request, service.dependencies.EventSink)
 	if err != nil {
 		return nil, service.logGapFailure("the gap analysis call failed", researcherrors.NewErrGapAnalysisFailed("", err))
 	}
@@ -794,7 +793,7 @@ func (service *gapService) startResearchForGapAnalysis(ctx context.Context) erro
 // crash resume (one more attempt and a "resuming" warning) on a healthy run (branch review B13).
 func startResearchUnlessRunning(phaseService types.PhaseService, state *sharedmodels.ProjectState) error {
 	if state != nil && state.Phases[sharedmodels.PhaseResearch].Status == sharedmodels.PhaseStatusRunning {
-		return phaseService.ContinuePhase(sharedmodels.PhaseResearch)
+		return nil
 	}
 	return phaseService.StartPhase(sharedmodels.PhaseResearch)
 }
