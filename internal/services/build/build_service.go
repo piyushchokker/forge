@@ -22,7 +22,6 @@ import (
 
 // Fixed values of a build (S46 §4.4).
 const (
-	buildProgressLabel        = "build nodes"
 	BuildRunIDRandomByteCount = 3
 	BuildRunIDTimeLayout      = "20060102T150405"
 	buildSpecPathForDefault   = "" // GetSpec("") loads the project's spec.yaml
@@ -42,7 +41,6 @@ type buildService struct {
 	l1RunnerService       types.L1RunnerService
 	coreAdapter           types.CoreAdapter
 	eventSink             types.EventSink
-	eventRunID            func() string
 	projectFileStore      types.FileStore
 	deploymentRepository  types.DeploymentRepository
 	exportService         types.FrameworkExportService
@@ -64,7 +62,6 @@ func NewBuildService(dependencies types.BuildDependencies, settings types.BuildS
 		l1RunnerService:       dependencies.L1RunnerService,
 		coreAdapter:           dependencies.CoreAdapter,
 		eventSink:             dependencies.EventSink,
-		eventRunID:            dependencies.EventRunID,
 		projectFileStore:      dependencies.ProjectFileStore,
 		deploymentRepository:  dependencies.DeploymentRepository,
 		exportService:         dependencies.ExportService,
@@ -232,7 +229,6 @@ func newBuildResult(run *buildRun, compileResult buildmodels.CompileResult) buil
 		TemplatedFiles: compileResult.TemplatedFiles,
 		LLMFiles:       compileResult.LLMFiles,
 		TestFiles:      []string{},
-		Warnings:       compileResult.Warnings,
 	}
 }
 
@@ -243,22 +239,12 @@ func (service *buildService) buildEveryNode(ctx context.Context, run *buildRun, 
 		if ctx.Err() != nil {
 			return builderrors.NewErrBuildCancelled(ctx.Err())
 		}
-		if nodeError := service.buildOneNode(ctx, run, node, &result.Nodes[index]); nodeError != nil {
+		if err := service.buildOneNode(ctx, run, node, &result.Nodes[index]); err != nil {
 			result.FailedNodeID = node.ID
-			return nodeError
+			return err
 		}
-		service.emitBuildProgress(index+1, len(run.spec.Nodes))
 	}
 	return nil
-}
-
-// emitBuildProgress reports how many nodes of the build are done.
-func (service *buildService) emitBuildProgress(done int, total int) {
-	runID := ""
-	if service.eventRunID != nil {
-		runID = service.eventRunID()
-	}
-	shared.EmitProgress(service.eventSink, runID, buildProgressLabel, done, total)
 }
 
 // buildOneNode is one node's step: reuse a marked body that still passes, else ask the builder, write and test.
@@ -380,8 +366,6 @@ func (service *buildService) runBuilderOnce(ctx context.Context, run *buildRun, 
 	// Every run counts, even a failed one. The event sink already adds its cost to the project (D07).
 	record.BuilderRuns++
 	record.CostUSD += runResult.Usage.CostUSD
-	record.UnknownCostTokens += shared.UnknownCostTokensOf(runResult.Usage)
-	record.CostQuality = shared.MergeCostQuality(record.CostQuality, shared.CostQualityOf(runResult.Usage))
 	if err := guardBuilderRunFinished(ctx, nodeID, runResult, runError); err != nil {
 		service.logger.Error("the builder run stopped", "node_id", nodeID, "run_id", runID, "stop_reason", runResult.StopReason, "error", err)
 		return buildmodels.NodeBodyOutput{}, "", err
@@ -514,13 +498,9 @@ func (service *buildService) finishBuild(result buildmodels.BuildResult, err err
 	for _, record := range result.Nodes {
 		result.BuilderRuns += record.BuilderRuns
 		result.CostUSD += record.CostUSD
-		result.UnknownCostTokens += record.UnknownCostTokens
-		result.CostQuality = shared.MergeCostQuality(result.CostQuality, record.CostQuality)
 	}
 	result.BuilderRuns += result.Export.BuilderRuns
 	result.CostUSD += result.Export.CostUSD
-	result.UnknownCostTokens += result.Export.UnknownCostTokens
-	result.CostQuality = shared.MergeCostQuality(result.CostQuality, result.Export.CostQuality)
 	result.Status = buildStatusFor(err)
 	service.logger.Info("build finished",
 		"workflow", result.Workflow,
@@ -530,9 +510,6 @@ func (service *buildService) finishBuild(result buildmodels.BuildResult, err err
 		"reused", countNodeActions(result, buildmodels.NodeBuildReused),
 		"builder_runs", result.BuilderRuns,
 		"cost_usd", result.CostUSD,
-		"unknown_cost_tokens", result.UnknownCostTokens,
-		"has_unknown_cost", result.HasUnknownCost,
-		"cost_is_estimate", result.CostIsEstimate,
 	)
 	return result, err
 }

@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	"harness_cli/internal/adapters/coreadapters"
-	"harness_cli/internal/adapters/eventadapters"
 	"harness_cli/internal/apperrors/designerrors"
 	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/assets"
@@ -101,7 +100,7 @@ type DesignServiceImpl struct {
 	logger                 *slog.Logger
 	clock                  func() time.Time
 	randomSource           io.Reader
-	frameworkChangeService types.FrameworkChangeService // required: nil makes every use an error
+	frameworkChangeService types.FrameworkChangeService // nil skips the framework check
 }
 
 // designRun is what every variant of one design run shares.
@@ -120,9 +119,6 @@ type acceptedProposal struct {
 	sessionIdentifier string
 	attempts          int
 	costUSD           float64
-	schemaNote        string // which schema names Forge corrected, for the user; "" for none
-	unknownCostTokens int    // tokens without a known price
-	costQuality       sharedmodels.CostQuality
 }
 
 // lintedProposal is an accepted proposal after its spec was saved as variants/<x>/spec.yaml and linted.
@@ -338,8 +334,8 @@ func (service *DesignServiceImpl) DiffVariants(leftLetter string, rightLetter st
 // ---------------------------------------------------------------------------
 // Helpers of ProposeVariants, in the order it calls them.
 
-// blockDesign blocks (or, after a cancel, cancels) the design phase with the error's code and returns the original
-// error. A failing BlockPhase is logged; the caller still gets the first error (R17).
+// blockDesign blocks the design phase with the error's code and returns the original error.
+// A failing BlockPhase is logged; the caller still gets the first error (R17).
 func (service *DesignServiceImpl) blockDesign(runIdentifier string, originalError error) error {
 	errorCode := designErrorCode(originalError)
 	reason := "design run failed: " + errorCode
@@ -347,11 +343,7 @@ func (service *DesignServiceImpl) blockDesign(runIdentifier string, originalErro
 		reason = "design run " + runIdentifier + " failed: " + errorCode
 	}
 	service.logger.Error("design run failed", "run_id", runIdentifier, "error_code", errorCode)
-	stopPhase := service.phaseService.BlockPhase
-	if errors.Is(originalError, context.Canceled) {
-		stopPhase = service.phaseService.CancelPhase
-	}
-	if blockError := stopPhase(sharedmodels.PhaseDesign, reason); blockError != nil {
+	if blockError := service.phaseService.BlockPhase(sharedmodels.PhaseDesign, reason); blockError != nil {
 		service.logger.Error("blocking the design phase failed", "run_id", runIdentifier, "error_code", designErrorCode(blockError))
 	}
 	return originalError
@@ -561,7 +553,7 @@ func (service *DesignServiceImpl) proposeAndSaveVariant(ctx context.Context, run
 	if err := service.variantRepository.SaveVariantRecord(&record); err != nil {
 		return designmodels.DesignVariant{}, designerrors.NewErrSavingVariant(letter, service.variantRepository.VariantFilePath(letter, designVariantRecordFileName), err)
 	}
-	return designmodels.DesignVariant{Record: record, Spec: spec, Lint: lint, Review: review, Score: score, SchemaNote: accepted.schemaNote}, nil
+	return designmodels.DesignVariant{Record: record, Spec: spec, Lint: lint, Review: review, Score: score}, nil
 }
 
 // saveAndLintProposal saves an accepted proposal's spec, hashes it and lints it. The target is copied from the signed
@@ -591,27 +583,19 @@ func (service *DesignServiceImpl) repairLintErrors(ctx context.Context, run desi
 		return lintedProposal{}, err
 	}
 	request := service.buildAgentRequest(run, run.runIdentifier+"-"+letter+"-lint-repair", repairPrompt, linted.accepted.sessionIdentifier, assets.VariantProposalSchemaJSON)
-	eventadapters.EmitRepair(service.eventSink, request.RunID, repairCause(letter, lintProblems), linted.accepted.attempts)
 	result, err := service.coreAdapter.Run(ctx, request, service.eventSink)
 	if err != nil {
 		return lintedProposal{}, err
 	}
 	style := variantStyleForLetter(letter)
-	proposal, schemaNote, problems := service.checkProposal(result, letter, style)
+	proposal, problems := service.checkProposal(result, letter, style)
 	if len(problems) > 0 {
 		service.logger.Warn("design lint repair rejected", "run_id", run.runIdentifier, "letter", letter, "problems", len(problems))
 		return linted, nil
 	}
 	repaired := acceptedProposal{proposal: proposal, sessionIdentifier: sessionToResume(result, request),
-		attempts: linted.accepted.attempts + 1, costUSD: linted.accepted.costUSD + result.Usage.CostUSD,
-		unknownCostTokens: linted.accepted.unknownCostTokens + shared.UnknownCostTokensOf(result.Usage),
-		costQuality:       shared.MergeCostQuality(linted.accepted.costQuality, shared.CostQualityOf(result.Usage)), schemaNote: schemaNote}
+		attempts: linted.accepted.attempts + 1, costUSD: linted.accepted.costUSD + result.Usage.CostUSD}
 	return service.saveAndLintProposal(run, letter, repaired)
-}
-
-// repairCause says which variant the architect repairs and names its first problem.
-func repairCause(letter string, problems []string) string {
-	return "variant " + letter + ": " + problems[0]
 }
 
 // lintErrorProblems turns each lint error finding into one "<rule id> <path>: <message>" line for the repair prompt.
@@ -667,27 +651,18 @@ func (service *DesignServiceImpl) proposeVariant(ctx context.Context, run design
 	style := variantStyleForLetter(letter)
 	request := service.buildAgentRequest(run, run.runIdentifier+"-"+letter, buildVariantPrompt(letter, style), forkSessionIdentifier, assets.VariantProposalSchemaJSON)
 	totalCostUSD := 0.0
-	unknownCostTokens := 0
-	costQuality := sharedmodels.CostQuality{}
 	problems := []string{}
 	for attempt := 1; attempt <= proposalAttempts; attempt++ {
-		if attempt > 1 {
-			eventadapters.EmitRepair(service.eventSink, request.RunID, repairCause(letter, problems), attempt-1)
-		}
 		result, err := service.coreAdapter.Run(ctx, request, service.eventSink)
 		if err != nil {
 			return acceptedProposal{}, err
 		}
 		totalCostUSD += result.Usage.CostUSD
-		unknownCostTokens += shared.UnknownCostTokensOf(result.Usage)
-		costQuality = shared.MergeCostQuality(costQuality, shared.CostQualityOf(result.Usage))
 		attemptSession := sessionToResume(result, request)
 		var proposal designmodels.VariantProposal
-		var schemaNote string
-		proposal, schemaNote, problems = service.checkProposal(result, letter, style)
+		proposal, problems = service.checkProposal(result, letter, style)
 		if len(problems) == 0 {
-			return acceptedProposal{proposal: proposal, sessionIdentifier: attemptSession, attempts: attempt,
-				costUSD: totalCostUSD, unknownCostTokens: unknownCostTokens, costQuality: costQuality, schemaNote: schemaNote}, nil
+			return acceptedProposal{proposal: proposal, sessionIdentifier: attemptSession, attempts: attempt, costUSD: totalCostUSD}, nil
 		}
 		service.logger.Warn("design proposal rejected", "run_id", run.runIdentifier, "letter", letter, "attempt", attempt, "problems", len(problems))
 		repairPrompt, err := buildRepairPrompt(letter, problems)
@@ -747,21 +722,14 @@ func buildRepairPrompt(letter string, problems []string) (string, error) {
 	return prompt.String(), nil
 }
 
-// checkProposal decodes and checks one proposal run in the §4.5 order and returns every problem found (R09). Schema
-// names are corrected first, so lint, the saved spec and the build all see the same names; the second value is the
-// line that tells the user about it ("" for none). Two names that would become equal are a problem for the repair.
-func (service *DesignServiceImpl) checkProposal(result types.AgentRunResult, letter string, style string) (designmodels.VariantProposal, string, []string) {
+// checkProposal decodes and checks one proposal run in the §4.5 order and returns every problem found (R09).
+func (service *DesignServiceImpl) checkProposal(result types.AgentRunResult, letter string, style string) (designmodels.VariantProposal, []string) {
 	problems := []string{}
-	schemaNote := ""
 	proposal, decodeProblem := decodeProposal(result.StructuredOutputJSON)
 	if decodeProblem != "" {
 		problems = append(problems, decodeProblem)
 	}
 	if decodeProblem == "" {
-		correctedSpec, schemaRenames, schemaNameProblems := NormalizeSchemaNames(proposal.Spec)
-		proposal.Spec = correctedSpec
-		schemaNote = DescribeSchemaRenames(schemaRenames)
-		problems = append(problems, proposalSpecProblemTexts(schemaNameProblems)...)
 		problems = append(problems, checkProposalHeader(proposal, letter, style)...)
 		problems = append(problems, checkProposalText(proposal)...)
 		problems = append(problems, service.checkProposalSpec(proposal.Spec)...)
@@ -770,7 +738,7 @@ func (service *DesignServiceImpl) checkProposal(result types.AgentRunResult, let
 	if result.StopReason != coreadapters.StopReasonCompleted {
 		problems = append(problems, "the run stopped: "+result.StopReason)
 	}
-	return proposal, schemaNote, problems
+	return proposal, problems
 }
 
 // decodeProposal decodes the structured output strictly: one object, no unknown field, nothing after it.
@@ -852,13 +820,8 @@ func (service *DesignServiceImpl) checkProposalSpec(spec *designmodels.WorkflowS
 	if spec == nil {
 		return []string{"spec is missing"}
 	}
-	return proposalSpecProblemTexts(service.specService.CheckSpec(spec))
-}
-
-// proposalSpecProblemTexts writes each spec problem as one "spec: <path>: <message>" line for the repair prompt.
-func proposalSpecProblemTexts(specProblems []designmodels.SpecValidationProblem) []string {
 	problems := []string{}
-	for _, specProblem := range specProblems {
+	for _, specProblem := range service.specService.CheckSpec(spec) {
 		problems = append(problems, "spec: "+specProblem.Path+": "+specProblem.Message)
 	}
 	return problems
@@ -969,23 +932,21 @@ func (service *DesignServiceImpl) scoreAndSaveVariant(letter string, spec *desig
 // buildVariantRecord fills variant.json from the accepted proposal and what was checked about it.
 func buildVariantRecord(run designRun, letter string, specPath string, specHash string, accepted acceptedProposal, costProjection *sharedmodels.CostProjection, costUnknownReason string) designmodels.VariantRecord {
 	return designmodels.VariantRecord{
-		SchemaVersion:             designmodels.CurrentVariantRecordSchemaVersion,
-		Letter:                    letter,
-		Style:                     variantStyleForLetter(letter),
-		Title:                     accepted.proposal.Title,
-		Summary:                   accepted.proposal.Summary,
-		Tradeoffs:                 accepted.proposal.Tradeoffs,
-		DesignRunID:               run.runIdentifier,
-		SessionID:                 accepted.sessionIdentifier,
-		SpecPath:                  specPath,
-		SpecHash:                  specHash,
-		Attempts:                  accepted.attempts,
-		ProposalCostUSD:           accepted.costUSD,
-		ProposalUnknownCostTokens: accepted.unknownCostTokens,
-		CostQuality:               accepted.costQuality,
-		CostProjection:            costProjection,
-		CostUnknownReason:         costUnknownReason,
-		CreatedAt:                 run.startedAt,
+		SchemaVersion:     designmodels.CurrentVariantRecordSchemaVersion,
+		Letter:            letter,
+		Style:             variantStyleForLetter(letter),
+		Title:             accepted.proposal.Title,
+		Summary:           accepted.proposal.Summary,
+		Tradeoffs:         accepted.proposal.Tradeoffs,
+		DesignRunID:       run.runIdentifier,
+		SessionID:         accepted.sessionIdentifier,
+		SpecPath:          specPath,
+		SpecHash:          specHash,
+		Attempts:          accepted.attempts,
+		ProposalCostUSD:   accepted.costUSD,
+		CostProjection:    costProjection,
+		CostUnknownReason: costUnknownReason,
+		CreatedAt:         run.startedAt,
 	}
 }
 

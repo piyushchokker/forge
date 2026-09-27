@@ -39,22 +39,9 @@ forge ask_user / stages      → reads config.json and answers.json; every asked
 
 - `framework` and `model` are the non-secret login choices. The OpenRouter API key stays only in
   `.forge/credentials.json` (never copied to `config.json`).
-- `framework` is fixed after the first login (feature 012). `config.json` is the only place that holds the choice,
-  and the user changes it by editing the file; see "The fixed framework".
-- One rule finds the framework (D75): `FrameworkFinder` in `internal/services/intake/framework_finder.go`. It takes
-  `config.json` first, then the signed contract when its signature fits, and an old copy only when no contract file
-  exists at all. The old copies are `preferences`, `answers` (in that order) and `credentials.json`. A contract that
-  is unsigned, edited after signing or unreadable counts as a contract: no old copy is used then. The answer says where
-  it came from. Login, the interview, the framework check and the status line all ask the finder; nothing else holds
-  the rule. The interview never takes an old copy silently: it asks, and only an `--answers` file run uses the copy
-  (with the notice that the file's own framework is not used).
-- Loading and reading never write `config.json`. Only three things write the framework: login, signing, and the check
-  before a stage or a run, which saves the signed framework when `config.json` has none and says so once ("No
-  framework was saved in .forge/config.json ..."). A run that cannot write it only logs. Saving another answer
-  (`RememberAnswer`) never writes the framework, and it deletes the old copies only once a framework is saved.
-- At login: when a contract file exists but names no usable framework (unsigned, edited or unreadable) and
-  `config.json` has none, login asks no framework question, saves only the key and the model, and says "The framework
-  is settled when you sign the contract." (D89).
+- `framework` is fixed after the first login (feature 012). It is the only place that holds the choice. Copies that
+  older versions wrote to `preferences`, `answers` or `credentials.json` fill a blank `framework` once (in that
+  order) and are never written again. Only the user changes it, by editing this file; see "The fixed framework".
 - `preferences` holds persistent login and user inputs (`model`, and any slot value written there).
 - `answers` mirrors every intake and `ask_user` answer, keyed by slot or question text.
 - `decisions` records every question a stage asked through the agent prompter and the answer the user gave.
@@ -74,8 +61,8 @@ forge ask_user / stages      → reads config.json and answers.json; every asked
 
 ## The fixed framework (feature 012, slice 4)
 
-- The interview saves an unsigned draft with no `target`; signing copies `framework` into `target` in `intent.yaml`
-  (framework, version, hosting). The target is part of the signed hash. Design, build, simulation, verification and research copy it from the contract. No model writes it.
+- Signing copies `framework` into `target` in `intent.yaml` (framework, version, hosting). The target is part of the
+  signed hash. Design, build, simulation, verification and research copy it from the contract. No model writes it.
 - Before every stage (research, design, build, verify, simulate, deploy, and each run) Forge compares `config.json`
   with the signed target. `FrameworkChangeService` does the check; the `PhaseService` wrapper
   `framework_checked_phase_service.go` calls it, so no stage can start without it.
@@ -91,26 +78,6 @@ forge ask_user / stages      → reads config.json and answers.json; every asked
   `deploy/deployment.json`. A hand edit of another field of `intent.yaml` does not stop it. A `target` deleted after
   signing stops it, when the deployed spec still names one. An old project, whose spec names no target either, goes on.
   This also covers `forge approve`. `forge reject` is never checked, because it only stops something.
-  Stage check and run check share one comparison (`compareFrameworks` in `framework_change_service.go`, with the
-  table of every case in its comment). The run differs from the stage check in four ways: an `intent.yaml` that cannot be read is a warning for a run and an error for a stage (an old copy is never used instead); a contract without a
-  `target` (made before feature 012) is compared with the deployment only, and a different framework in `config.json`
-  is only logged (D62); a `config.json` that cannot be read or written is logged and the run goes on (D63); a
-  `config.json` that names a different framework, with a signed `target`, stops the run with `framework_mismatch`.
-  A stage still refuses a broken `config.json`.
-- A service that is built without the check service reports `framework_check_missing` (exit 1) when it is used. It
-  never means "no check". The deploy that restores the version before an update uses the explicit
-  `NewUncheckedFrameworkService`, because that restore is never blocked.
-- `forge status` and `project_status` add one line (`framework_notice` in JSON) when `config.json` names another
-  framework than the signed contract, or cannot be read: `Framework  typescript (signed) · config.json says python,
-  used only after you sign again`. Nothing is shown when they agree, or when `config.json` names none (D62, D63).
-- When the contract names another framework (its `target`, or its framework answer in a draft) than the one chosen
-  for the project (`config.json`, else the contract's own answer), signing asks once: "The contract says X, your
-  settings say Y. Sign for Y?" (D89). A yes just given in the chat or in `forge new` counts, so it is not asked again.
-  In a terminal the question is typed. With no person (no input, an answers file) signing stops with
-  `framework_mismatch` (exit 6), names both frameworks and the way out, and signs and changes nothing. A contract
-  that is signed already and unchanged is not asked about at signing: the check before a stage asks then.
-- `forge status` and `project_status` show the project even when the run index (`deploy/runs.jsonl`) cannot be read:
-  they add `Runs: could not be read: <reason>` (`runs_error` in JSON).
 - After signing again for another framework, the runs of the workflow deployed before stop until the new one is
   deployed.
 - A `target` in `spec.yaml` that is not the signed one stops every stage after design with `framework_mismatch`
@@ -125,9 +92,7 @@ forge ask_user / stages      → reads config.json and answers.json; every asked
 - The agent's `change_answers` and `forget_answers` refuse another framework before anything is asked or saved.
 - Research for another framework is not used: the gaps and facets are made again, and design refuses them with
   `research_for_other_framework` (exit 6). Saved facets that name no framework are from before this change. They are
-  used only when they belong to exactly this contract. When saved research is forgotten, a notice says so (it was only
-  a log line before). Saved facets that name no framework are still forgotten after any edit that is signed again,
-  because the old framework cannot be told from the file.
+  used only when they belong to exactly this contract.
 - A contract without a target is from before this change. It counts as its saved framework answer, or as TypeScript,
   and each stage says so when it starts.
 

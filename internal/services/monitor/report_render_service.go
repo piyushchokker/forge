@@ -14,7 +14,6 @@ import (
 
 	"harness_cli/internal/apperrors/monitorerrors"
 	"harness_cli/internal/assets"
-	"harness_cli/internal/mappers/sharedmappers"
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/models/verifymodels"
 	"harness_cli/internal/services/shared"
@@ -238,11 +237,8 @@ func (builder reportViewBuilder) buildPageView(report *verifymodels.VerifyReport
 		JudgeFellBack:   report.JudgeFellBack,
 		Ladder:          builder.buildLadder(report),
 		LayerSections:   builder.buildLayerSections(report),
-		BuildCost:       reportBuildCostText(report.Cost),
+		BuildCost:       fmt.Sprintf("$%.2f", report.Cost.BuildUSD),
 		MonthlyCost:     fmt.Sprintf("$%.2f / month", report.Cost.ProjectedRunUSDMonth),
-	}
-	if report.Cost.LegacyBuildUSD > 0 {
-		view.LegacyBuildCost = sharedmappers.LegacyCostText(report.Cost.LegacyBuildUSD)
 	}
 	view.Attention = builder.buildAttention(report)
 	if len(view.Attention) == 0 && !verdictPasses {
@@ -654,10 +650,4 @@ func (builder reportViewBuilder) failureMessage(failure sharedmodels.CheckFailur
 		return builder.failureText(failure)
 	}
 	return builder.cleanText(failure.Message)
-}
-
-// reportBuildCostText writes the build cost with its unknown part and its estimate mark.
-func reportBuildCostText(cost verifymodels.ReportCost) string {
-	return sharedmappers.CostText(sharedmappers.CostParts{KnownUSD: cost.BuildUSD, UnknownTokens: cost.BuildUnknownCostTokens,
-		HasUnknown: cost.HasUnknownCost, IsEstimate: cost.CostIsEstimate})
 }

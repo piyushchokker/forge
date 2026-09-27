@@ -83,16 +83,6 @@ func (service *phaseService) StartPhase(phase sharedmodels.ProjectPhase) error {
 	return service.saveState(state, now)
 }
 
-// ContinuePhase checks that the phase is running and changes nothing. Only the events tell that it goes on
-// (NewEventEmittingPhaseService).
-func (service *phaseService) ContinuePhase(phase sharedmodels.ProjectPhase) error {
-	state, err := service.loadExistingState()
-	if err != nil {
-		return err
-	}
-	return guardPhaseRunning(state, phase)
-}
-
 // RecordGate saves a gate decision. The service stamps the time itself; the caller's time is ignored.
 func (service *phaseService) RecordGate(gate sharedmodels.GateRecord) error {
 	// 1. Check the gate, the decision and who decided.
@@ -183,15 +173,8 @@ func (service *phaseService) BlockPhase(phase sharedmodels.ProjectPhase, reason 
 	return service.saveState(state, now)
 }
 
-// CancelPhase saves the same as BlockPhase: the phase can start again and the user sees the reason. Only the events
-// tell the two apart (NewEventEmittingPhaseService).
-func (service *phaseService) CancelPhase(phase sharedmodels.ProjectPhase, reason string) error {
-	return service.BlockPhase(phase, reason)
-}
-
-// AddBuildCost adds the cost of one model call (or other build work) to the project total. One estimate makes the total
-// an estimate.
-func (service *phaseService) AddBuildCost(costUSD float64, isEstimate bool) error {
+// AddBuildCost adds the cost of one model call (or other build work) to the project total.
+func (service *phaseService) AddBuildCost(costUSD float64) error {
 	// 1. The amount must be a finite number of 0 or more.
 	if err := guardValidBuildCost(costUSD); err != nil {
 		return err
@@ -209,43 +192,6 @@ func (service *phaseService) AddBuildCost(costUSD float64, isEstimate bool) erro
 
 	// 3. Save the new total.
 	state.BuildCostUSD = newTotalUSD
-	state.CostIsEstimate = state.CostIsEstimate || isEstimate
-	return service.saveState(state, service.currentTime())
-}
-
-// AddUnknownCostTokens adds the tokens of a run whose cost is unknown. The build cost in dollars stays as it is. A run
-// without a counted token (0) is unknown too.
-func (service *phaseService) AddUnknownCostTokens(tokens int) error {
-	// 1. The count must be 0 or more.
-	if err := guardValidTokenCount(tokens); err != nil {
-		return err
-	}
-
-	// 2. Load the project and save the new total.
-	state, err := service.loadExistingState()
-	if err != nil {
-		return err
-	}
-	state.UnknownCostTokens += tokens
-	state.UnknownCostRuns++
-	state.HasUnknownCost = true
-	return service.saveState(state, service.currentTime())
-}
-
-// AddCodexUsage counts one Codex call and its tokens. The costs stay as they are, because Codex has no price.
-func (service *phaseService) AddCodexUsage(tokens int) error {
-	// 1. The count must be 0 or more.
-	if err := guardValidTokenCount(tokens); err != nil {
-		return err
-	}
-
-	// 2. Load the project and save the new totals.
-	state, err := service.loadExistingState()
-	if err != nil {
-		return err
-	}
-	state.CodexCalls++
-	state.CodexTokens += tokens
 	return service.saveState(state, service.currentTime())
 }
 

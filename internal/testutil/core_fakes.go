@@ -32,36 +32,16 @@ func (sink *RecordingEventSink) Emit(event types.Event) error {
 
 // RecordingBuildCostRecorder keeps every cost it is given and returns Err when Err is set.
 type RecordingBuildCostRecorder struct {
-	AddedCostsUSD     []float64
-	EstimateFlags     []bool // the isEstimate given with every cost
-	Err               error
-	UnknownCostTokens []int // every token count given to AddUnknownCostTokens
-	UnknownCostErr    error // returned by AddUnknownCostTokens when set
-	CodexTokens       []int // every token count given to AddCodexUsage
-}
-
-// AddCodexUsage keeps the token count of one Codex call.
-func (recorder *RecordingBuildCostRecorder) AddCodexUsage(tokens int) error {
-	recorder.CodexTokens = append(recorder.CodexTokens, tokens)
-	return nil
-}
-
-// AddUnknownCostTokens keeps the token count of a run whose cost is unknown, or returns UnknownCostErr without keeping it.
-func (recorder *RecordingBuildCostRecorder) AddUnknownCostTokens(tokens int) error {
-	if recorder.UnknownCostErr != nil {
-		return recorder.UnknownCostErr
-	}
-	recorder.UnknownCostTokens = append(recorder.UnknownCostTokens, tokens)
-	return nil
+	AddedCostsUSD []float64
+	Err           error
 }
 
 // AddBuildCost keeps the cost, or returns Err without keeping it.
-func (recorder *RecordingBuildCostRecorder) AddBuildCost(costUSD float64, isEstimate bool) error {
+func (recorder *RecordingBuildCostRecorder) AddBuildCost(costUSD float64) error {
 	if recorder.Err != nil {
 		return recorder.Err
 	}
 	recorder.AddedCostsUSD = append(recorder.AddedCostsUSD, costUSD)
-	recorder.EstimateFlags = append(recorder.EstimateFlags, isEstimate)
 	return nil
 }
 

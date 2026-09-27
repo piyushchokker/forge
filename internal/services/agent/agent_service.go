@@ -9,9 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"harness_cli/internal/adapters/eventadapters"
 	"harness_cli/internal/adapters/openrouteradapters"
-	"harness_cli/internal/adapters/prompteradapters"
 	"harness_cli/internal/apperrors/agenterrors"
 	"harness_cli/internal/assets"
 	"harness_cli/internal/models/agentmodels"
@@ -94,16 +92,11 @@ func (service *AgentServiceImpl) RunTurn(ctx context.Context, session *types.Ses
 	session.TurnCount++
 	session.Messages = append(session.Messages, types.ChatMessage{Role: openrouteradapters.ChatRoleUser, Content: userPrompt})
 
-	// 3. The first turn of a session downloads the model price list when it is old.
-	if session.TurnCount == 1 {
-		service.refreshOldModelPrices(ctx)
-	}
-
-	// 4. Run the agent loop until it answers.
+	// 3. Run the agent loop until it answers.
 	record := &types.TurnRecord{}
 	err := service.runAgentLoop(ctx, session, prompter, observer, record)
 
-	// 5. Save the turn as an episode: the prompt, the tools used and how it ended.
+	// 4. Save the turn as an episode: the prompt, the tools used and how it ended.
 	service.dependencies.Memory.RecordEpisode(agentmodels.Episode{
 		SessionID: session.ID, Kind: agentmodels.EpisodeKindTurn, Prompt: userPrompt,
 		ToolsUsed: record.ToolsUsed, Outcome: turnOutcome(record.FinalAnswer, err),
@@ -111,33 +104,8 @@ func (service *AgentServiceImpl) RunTurn(ctx context.Context, session *types.Ses
 	return err
 }
 
-// refreshOldModelPrices downloads the model price list when it is older than a week. A failure is only a warning: the
-// old list stays in use.
-func (service *AgentServiceImpl) refreshOldModelPrices(ctx context.Context) {
-	if service.dependencies.ModelPrices == nil {
-		return
-	}
-	if err := service.dependencies.ModelPrices.RefreshModelPricesIfStale(ctx); err != nil {
-		service.dependencies.Logger.Warn("refreshing the model price list failed; the old list stays in use", "error", err)
-	}
-}
-
-// addCallToSessionUsage adds one model call to the session's totals.
-func addCallToSessionUsage(session *types.Session, callUsage types.ChatUsage) {
-	session.Usage.PromptTokens += callUsage.PromptTokens
-	session.Usage.CompletionTokens += callUsage.CompletionTokens
-	session.Usage.CostUSD += callUsage.CostUSD
-	session.Usage.UnknownCostTokens += callUsage.UnknownCostTokens
-	session.Usage.HasUnknownCost = session.Usage.HasUnknownCost || callUsage.CostIsUnknown
-}
-
-// configuredPrompter wraps the prompter so the time every question waits for the person is in the events, and every
-// stage question and answer is recorded in .forge/config.json.
+// configuredPrompter wraps the prompter so every stage question and answer is recorded in .forge/config.json.
 func (service *AgentServiceImpl) configuredPrompter(prompter types.Prompter) types.Prompter {
-	if service.dependencies.EventSink != nil {
-		prompter = prompteradapters.NewWaitingEventPrompter(prompter, service.dependencies.EventSink,
-			service.dependencies.EventRunID, service.dependencies.CurrentTime)
-	}
 	return shared.NewConfigPrompter(prompter, service.dependencies.ConfigService, service.dependencies.Logger)
 }
 
@@ -207,39 +175,12 @@ func (service *AgentServiceImpl) callModel(ctx context.Context, session *types.S
 	if err != nil {
 		return types.ChatResponse{}, service.modelCallError(ctx, session.Model, err)
 	}
-	addCallToSessionUsage(session, response.Usage)
+	session.Usage.PromptTokens += response.Usage.PromptTokens
+	session.Usage.CompletionTokens += response.Usage.CompletionTokens
+	session.Usage.CostUSD += response.Usage.CostUSD
 	session.LastPromptTokens = response.Usage.PromptTokens
 	observer.ModelCallFinished(session)
 	return response, nil
-}
-
-// callHelperModel asks the chat model for one helper text, such as a summary, adds its usage to the session and reports
-// the call as one model_call event with the given role.
-func (service *AgentServiceImpl) callHelperModel(ctx context.Context, session *types.Session, request types.ChatRequest, role string) (types.ChatResponse, error) {
-	startedAt := service.dependencies.CurrentTime()
-	response, err := service.dependencies.ChatClient.StreamChat(ctx, request, func(types.ChatDelta) {})
-	if err == nil {
-		addCallToSessionUsage(session, response.Usage)
-	}
-	if service.dependencies.EventSink != nil {
-		eventadapters.EmitModelCall(service.dependencies.EventSink, service.dependencies.EventRunID(), eventadapters.ModelCall{
-			Role: role, Provider: eventadapters.ModelProviderOpenRouter, RequestedModel: request.Model,
-			Usage:    usageOfChatCall(response.Usage, err),
-			Duration: service.dependencies.CurrentTime().Sub(startedAt), Err: err,
-		})
-	}
-	return response, err
-}
-
-// usageOfChatCall turns the usage of one chat call into the usage of an event. The cost of a failed call is unknown.
-func usageOfChatCall(chatUsage types.ChatUsage, callError error) types.Usage {
-	usage := types.Usage{InputTokens: chatUsage.PromptTokens, OutputTokens: chatUsage.CompletionTokens,
-		CostUSD: chatUsage.CostUSD, CostSource: types.CostSourceOpenRouterCost}
-	if callError != nil || chatUsage.CostIsUnknown {
-		usage.CostUSD = 0
-		usage.CostSource = types.CostSourceUnknown
-	}
-	return usage
 }
 
 // chatRequest builds one model call from the session.

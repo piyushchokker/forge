@@ -4,7 +4,7 @@ import "time"
 
 // CurrentProjectStateSchemaVersion is the version of the state.json file format.
 // Bump it (and add a migration) whenever the shape of ProjectState changes.
-const CurrentProjectStateSchemaVersion = 3
+const CurrentProjectStateSchemaVersion = 2
 
 // ProjectPhase is the step of the Forge pipeline a project is in.
 type ProjectPhase string
@@ -86,21 +86,8 @@ type ProjectState struct {
 	Phases        map[ProjectPhase]PhaseRecord `json:"phases"`
 	Gates         []GateRecord                 `json:"gates"` // every decision ever recorded, oldest first
 	BuildCostUSD  float64                      `json:"build_cost_usd"`
-	// LegacyBuildCostUSD is the build cost an older Forge recorded from the Agent SDK's own figure, which is wrong
-	// for models that are not Claude. It is shown on its own line and never added to BuildCostUSD (schema version 3).
-	LegacyBuildCostUSD float64 `json:"legacy_build_cost_usd"`
-	// UnknownCostTokens are the tokens of runs whose price is unknown, so they are not in BuildCostUSD.
-	UnknownCostTokens int `json:"unknown_cost_tokens"`
-	// UnknownCostRuns counts the runs whose cost is unknown, also those without a counted token. A pipeline phase
-	// compares it before and after the phase. Absent in a state saved by an older Forge (0).
-	UnknownCostRuns int `json:"unknown_cost_runs,omitempty"`
-	// CodexCalls and CodexTokens count the calls of the Codex judge. They have no price, so they are in no cost and
-	// do not make the build cost unknown. Absent in a state saved by an older Forge (0).
-	CodexCalls  int `json:"codex_calls,omitempty"`
-	CodexTokens int `json:"codex_tokens,omitempty"`
-	CostQuality
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	CreatedAt     time.Time                    `json:"created_at"`
+	UpdatedAt     time.Time                    `json:"updated_at"`
 }
 
 // PhaseRecord is the status of one phase.

@@ -58,8 +58,6 @@ type pipelineStepOutcome struct {
 	finalStatus   sharedmodels.PhaseStatus
 	blockedReason string
 	costUSD       float64
-	hasUnknownRun bool // the step ran a model call with an unknown cost and no counted token
-	codexTokens   int  // the tokens of one Codex call the step made; 0 = no call
 	afterStep     func()
 }
 
@@ -159,8 +157,6 @@ func (fixture *pipelineTestFixture) dependencies() types.PipelineDependencies {
 		Logger:               slog.New(slog.NewTextHandler(fixture.logOutput, nil)),
 		Clock:                testutil.FixedClock(),
 		RandomSource:         fixture.randomSource,
-		// A fake that agrees; pipeline_framework_test.go swaps in one that does not.
-		FrameworkChangeService: &testutil.FakeFrameworkChangeService{SignFramework: "typescript"},
 	}
 }
 
@@ -259,16 +255,6 @@ func (fixture *pipelineTestFixture) finishStep(phase sharedmodels.ProjectPhase) 
 	fixture.t.Helper()
 	outcome := fixture.outcomes[phase]
 	fixture.addCost(outcome.costUSD)
-	if outcome.codexTokens > 0 {
-		if err := fixture.realPhaseService.AddCodexUsage(outcome.codexTokens); err != nil {
-			fixture.t.Fatal(err)
-		}
-	}
-	if outcome.hasUnknownRun {
-		if err := fixture.realPhaseService.AddUnknownCostTokens(0); err != nil {
-			fixture.t.Fatalf("could not add the unknown cost: %v", err)
-		}
-	}
 	if outcome.finalStatus != sharedmodels.PhaseStatusPending {
 		fixture.startPhase(phase)
 	}
@@ -292,7 +278,7 @@ func (fixture *pipelineTestFixture) addCost(costUSD float64) {
 	if costUSD == 0 {
 		return
 	}
-	if err := fixture.realPhaseService.AddBuildCost(costUSD, false); err != nil {
+	if err := fixture.realPhaseService.AddBuildCost(costUSD); err != nil {
 		fixture.t.Fatalf("could not add the build cost: %v", err)
 	}
 }
@@ -433,29 +419,9 @@ func (service *pipelineRecordingPhaseService) BlockPhase(phase sharedmodels.Proj
 }
 
 // AddBuildCost records the call; the pipeline keeps no cost bookkeeping of its own (D07).
-func (service *pipelineRecordingPhaseService) AddBuildCost(costUSD float64, isEstimate bool) error {
+func (service *pipelineRecordingPhaseService) AddBuildCost(costUSD float64) error {
 	service.fixture.record("AddBuildCost")
-	return service.fixture.realPhaseService.AddBuildCost(costUSD, isEstimate)
-}
-
-// AddUnknownCostTokens is the same for tokens without a known price.
-func (service *pipelineRecordingPhaseService) AddUnknownCostTokens(tokens int) error {
-	service.fixture.record("AddUnknownCostTokens")
-	return service.fixture.realPhaseService.AddUnknownCostTokens(tokens)
-}
-
-// AddCodexUsage is the same for one Codex call.
-func (service *pipelineRecordingPhaseService) AddCodexUsage(tokens int) error {
-	service.fixture.record("AddCodexUsage")
-	return service.fixture.realPhaseService.AddCodexUsage(tokens)
-}
-
-// ContinuePhase changes nothing, like the real one.
-func (*pipelineRecordingPhaseService) ContinuePhase(sharedmodels.ProjectPhase) error { return nil }
-
-// CancelPhase is the same as BlockPhase: both stop the phase with a reason.
-func (service *pipelineRecordingPhaseService) CancelPhase(phase sharedmodels.ProjectPhase, reason string) error {
-	return service.BlockPhase(phase, reason)
+	return service.fixture.realPhaseService.AddBuildCost(costUSD)
 }
 
 // AppendAudit passes through to the real service.
@@ -696,14 +662,6 @@ type pipelineScriptedPrompter struct {
 	signUsedDefault bool
 	signError       error
 	questions       []sharedmodels.Question
-}
-
-// AsksPerson says the scripted answers stand for a person at the terminal.
-func (prompter *pipelineScriptedPrompter) AsksPerson() bool { return true }
-
-// pipelineAnswersFilePrompter hides who answers, like an answers file: its yes is no person's yes.
-type pipelineAnswersFilePrompter struct {
-	types.Prompter
 }
 
 // Ask records the question and returns the scripted sign answer.

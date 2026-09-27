@@ -18,7 +18,6 @@ import (
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/models/verifymodels"
 	"harness_cli/internal/repositories/deployrepositories"
-	"harness_cli/internal/repositories/designrepositories"
 	"harness_cli/internal/repositories/intakerepositories"
 	"harness_cli/internal/repositories/monitorrepositories"
 	"harness_cli/internal/repositories/verifyrepositories"
@@ -294,7 +293,6 @@ type monitorTestHarness struct {
 	runRepository *monitorFakeRunRepository
 	judge         *monitorFakeJudge
 	clock         func() time.Time
-	modelPrices   testutil.FakeModelPrices
 }
 
 // newMonitorTestHarness builds the healthy fixture project with no runs yet.
@@ -306,7 +304,6 @@ func newMonitorTestHarness(t *testing.T) *monitorTestHarness {
 		runRepository: newMonitorFakeRunRepository(),
 		judge:         &monitorFakeJudge{observedStore: store, answerEveryPairWith: "pass"},
 		clock:         testutil.FixedClock(),
-		modelPrices:   testutil.FakeModelPrices{},
 	}
 	harness.saveDeployment(t, deploymodels.DeploymentStatusLive, monitorTestDeployedAt)
 	if err := intakerepositories.NewIntentRepository(store).SaveIntent(testutil.NewXPostingIntent()); err != nil {
@@ -389,8 +386,7 @@ func (harness *monitorTestHarness) addFailedRun(index int, errorCode string) {
 }
 
 // dependencies returns real repositories on the harness store plus the fakes.
-func (harness *monitorTestHarness) dependencies(t *testing.T) types.MonitorDependencies {
-	t.Helper()
+func (harness *monitorTestHarness) dependencies() types.MonitorDependencies {
 	return types.MonitorDependencies{
 		DeploymentRepository:        deployrepositories.NewDeploymentRepository(harness.store),
 		RunRepository:               harness.runRepository,
@@ -401,8 +397,6 @@ func (harness *monitorTestHarness) dependencies(t *testing.T) types.MonitorDepen
 		JudgeAdapter:                harness.judge,
 		SecretScanner:               shared.NewSecretScanner(),
 		Clock:                       harness.clock,
-		SpecRepository:              designrepositories.NewSpecRepository(harness.store),
-		CostService:                 testutil.NewCostServiceWithPrices(t, harness.modelPrices),
 		Logger:                      testutil.DiscardLogger(),
 	}
 }
@@ -415,7 +409,7 @@ func monitorTestSettings() types.MonitorSettings {
 // service builds the real monitor service with the default thresholds.
 func (harness *monitorTestHarness) service(t *testing.T) types.MonitorService {
 	t.Helper()
-	return monitorBuildService(t, harness.dependencies(t))
+	return monitorBuildService(t, harness.dependencies())
 }
 
 // monitorBuildService builds the real monitor service with the given dependencies and the default thresholds.

@@ -294,9 +294,7 @@ type SpecLintService interface { LintSpec(specPath string) (models.LintReport, e
 ```
 Rule ids: L0-01 dag-acyclic-and-reachable (S12) · L0-02 inputs-bound-and-types-match (S12) · L0-03 external-write-reliability (S23) ·
 L0-04 autonomy-human-gate (S23) · L0-05 no-literal-secrets (S23) · L0-06 rate-limit-bound-to-verified-claim (S23) ·
-L0-07 success-criteria-traceable (S23) · L0-08 projected-cost-within-budget (S22) · L0-09 data-egress-declared (S23) ·
-L0-17 can-be-built (feature 012: everything the build for the chosen framework would refuse; the rule lists the broken spec rules and then calls the target's own `CheckSpec`). `forge update` lints its proposal
-with the same rules before the build and sends the errors to its one repair.
+L0-07 success-criteria-traceable (S23) · L0-08 projected-cost-within-budget (S22) · L0-09 data-egress-declared (S23).
 
 ### S13 · secrets
 ```go
@@ -446,13 +444,13 @@ Runtime modules (TypeScript, zero npm dependencies, runnable with `node --test` 
 | `idempotency_store.ts` | S27 | `IdempotencyStore` (file-backed): `begin(key)`, `commit(key, outcome)`, `lookup(key)` |
 | `effect_gate.ts` | S27 | `EffectGate` mode `live|simulate`; simulate → ledger, never calls the connector |
 | `ledger.ts` | S27 | `LedgerEntry{at, run_id, node_id, connector, operation, payload, idempotency_key}`; `appendLedger` |
-| `tracing.ts` | S27 | `Span{run_id, node_id, started_at, latency_ms, inputs_hash, output, cost_usd, version, status, cost_source?, tokens?, model_calls?: [{model, input_tokens, output_tokens}]}` (the last three only when the node called a model, feature 012) |
+| `tracing.ts` | S27 | `Span{run_id, node_id, started_at, latency_ms, inputs_hash, output, cost_usd, version, status}` |
 | `connector_client.ts` | S27 | `ConnectorClient` interface; fixture client; MCP client loaded lazily in live mode |
 | `approvals.ts` | S27 | human node queue under `.forge/approvals/` |
 | `sim/run_simulation.ts` | S35 | virtual-clock driver, fault plan (`429|timeout|kill`), writes `.forge/sim/<run-id>/…` |
 
 ## 8. Ids and enums used everywhere
-`SC1…` success criteria · `C1…` claims · `G1…` gaps · `L0-01…` lint rules · node ids `[a-z][a-z0-9_]*`, at most 100 characters ·
+`SC1…` success criteria · `C1…` claims · `G1…` gaps · `L0-01…` lint rules · node ids `[a-z][a-z0-9_]*` ·
 variants `a|b|c` · run ids `run-<UTC yyyymmddThhmmss>-<6 hex>` · versions semver `vMAJOR.MINOR.PATCH` · generated-code version string `spec-<12 hex>` (S34; never parse as semver) · hashes bare lowercase hex (never `sha256:`).
 
 ## 9. Bench files (outside `.forge/`)

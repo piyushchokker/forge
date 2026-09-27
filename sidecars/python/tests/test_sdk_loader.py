@@ -5,13 +5,13 @@ import pathlib
 import re
 import sys
 import types
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import pytest
 
 from fakes.host_builder import build_test_services, memory_logger, run_params
 from forge_sidecar.options_mapper import to_query_options
-from forge_sidecar.sdk_loader import AgentSdkLoad, ClaudeAgentSession, GateCallbacks, build_claude_agent_options, load_agent_sdk
+from forge_sidecar.sdk_loader import AgentSdkLoad, ClaudeAgentSession, GateCallbacks, load_agent_sdk
 from forge_sidecar.tool_gate import GateDecision, ToolGate
 
 PACKAGE_FOLDER = pathlib.Path(__file__).resolve().parent.parent / "forge_sidecar"
@@ -46,7 +46,6 @@ def test_sdk_bridge_builds_claude_agent_options():
     assert options.tools == ["Read"]
     assert options.permission_mode == "default"
     assert options.setting_sources == []
-    assert options.include_partial_messages is True
     assert options.max_turns == 5
     assert options.cwd == "/home/a/project"
     assert options.can_use_tool is not None
@@ -56,24 +55,6 @@ def test_sdk_bridge_builds_claude_agent_options():
     assert hook_matcher.on_failure == "block"
     assert hook_matcher.timeout == 10
     assert len(hook_matcher.hooks) == 1
-
-
-def options_settings(environment: dict | None) -> dict:
-    """The settings the bridge gives to ClaudeAgentOptions, read with a stub of the SDK."""
-    sdk_module = types.SimpleNamespace(HookMatcher=dict, ClaudeAgentOptions=dict)
-    logger, _ = memory_logger()
-    services, _, _ = build_test_services()
-    gate = ToolGate(services, "run-1", "build", "builder", ignore_event)
-    options = replace(to_query_options(run_params(), gate, logger), environment=environment)
-    return build_claude_agent_options(options, sdk_module, GateCallbacks(options, sdk_module))
-
-
-# S08-076: the telemetry variables reach the SDK's child process, and only when a receiver is running.
-def test_sdk_bridge_gives_the_telemetry_environment_to_the_child_process():
-    telemetry_environment = {"CLAUDE_CODE_ENABLE_TELEMETRY": "1"}
-
-    assert options_settings(telemetry_environment)["env"] == telemetry_environment
-    assert "env" not in options_settings(None)
 
 
 # T41
@@ -155,16 +136,9 @@ class SdkBridgeOtherBlock:
 
 @dataclass
 class SdkBridgeStreamEvent:
-    """One event of a streamed answer."""
-
-    event: dict
-
-
-@dataclass
-class SdkBridgeRateLimitEvent:
     """A message type the bridge does not convert."""
 
-    rate_limit_info: dict
+    event: dict
 
 
 class SdkBridgeResultError(Exception):
@@ -191,7 +165,6 @@ SDK_BRIDGE_STUB_MODULE = types.SimpleNamespace(
     AssistantMessage=SdkBridgeAssistantMessage,
     UserMessage=SdkBridgeUserMessage,
     ResultMessage=SdkBridgeResultMessage,
-    StreamEvent=SdkBridgeStreamEvent,
     TextBlock=SdkBridgeTextBlock,
     ToolUseBlock=SdkBridgeToolUseBlock,
     ToolResultBlock=SdkBridgeToolResultBlock,
@@ -287,8 +260,7 @@ def test_sdk_bridge_turns_sdk_messages_into_dicts_and_skips_other_types():
         sdk_bridge_assistant_message(),
         SdkBridgeUserMessage([SdkBridgeToolResultBlock("toolu_1", "body", None)]),
         SdkBridgeUserMessage("plain text from the user"),
-        SdkBridgeStreamEvent({"type": "message_delta"}),
-        SdkBridgeRateLimitEvent({}),
+        SdkBridgeStreamEvent({"delta": "x"}),
         SDK_BRIDGE_RESULT,
     ]
 
@@ -309,20 +281,9 @@ def test_sdk_bridge_turns_sdk_messages_into_dicts_and_skips_other_types():
         },
         {"type": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "body", "is_error": None}]},
         {"type": "user", "content": []},
-        {"type": "stream_event", "event": {"type": "message_delta"}},
         SDK_BRIDGE_RESULT_DICT,
     ]
     assert calls == ["connect", ("query", "Write it"), "disconnect"]
-
-
-# 012 slice 1, T4: the per-model session totals reach the result mapper
-def test_sdk_bridge_keeps_the_model_usage_of_the_result():
-    result = SdkBridgeResultMessage("success", False, 2, "sess-1", 0.002, {"input_tokens": 3}, "Done", None)
-    result.model_usage = {"claude-opus-5-5": {"inputTokens": 3}}
-
-    messages, _ = asyncio.run(sdk_bridge_read_session([result]))
-
-    assert messages[0]["model_usage"] == {"claude-opus-5-5": {"inputTokens": 3}}
 
 
 # F02 (review): R15 in the bridge

@@ -76,16 +76,8 @@ type IntakeService interface {
 	SignIntent(ctx context.Context, request requests.SignIntentRequest) (*intakemodels.IntentContract, error)
 }
 
-// FrameworkNoticeSource says whether config.json agrees with the signed framework, for `forge status` and project_status.
-type FrameworkNoticeSource interface {
-	// FrameworkNotice returns one line when config.json names another framework than the signed contract, or cannot be
-	// read; it returns "" when they agree, when config.json names none, or when nothing is signed.
-	FrameworkNotice() string
-}
-
 // FrameworkChangeService notices when the user edited the framework in .forge/config.json after signing.
 type FrameworkChangeService interface {
-	FrameworkNoticeSource
 	// CheckFrameworkBeforeStage compares config.json with the signed contract. When they differ it asks the prompter
 	// whether to sign again; a nil prompter means no person, and then it stops with ErrFrameworkMismatch.
 	CheckFrameworkBeforeStage(ctx context.Context, prompter Prompter) error
@@ -95,9 +87,8 @@ type FrameworkChangeService interface {
 	// CheckSpecTarget refuses a spec.yaml whose target is not the target of the signed contract. A missing or broken
 	// spec is not its business: the stage that needs the spec says so.
 	CheckSpecTarget() error
-	// FrameworkToSign returns the framework that signing this draft fixes, and whether config.json names it (it comes
-	// from the person's login) or only the contract's own answer does.
-	FrameworkToSign(intent *intakemodels.IntentContract) (framework string, isFromLogin bool, err error)
+	// FrameworkToSign returns the framework that signing this draft fixes.
+	FrameworkToSign(intent *intakemodels.IntentContract) (string, error)
 	// AnnounceFramework shows which framework the stage that just started works for.
 	AnnounceFramework()
 }

@@ -130,26 +130,8 @@ func (phase *execFakePhaseService) BlockPhase(projectPhase sharedmodels.ProjectP
 }
 
 // AddBuildCost is never used by forge exec.
-func (phase *execFakePhaseService) AddBuildCost(costUSD float64, isEstimate bool) error {
+func (phase *execFakePhaseService) AddBuildCost(costUSD float64) error {
 	return errExecTestNotUsedError
-}
-
-// AddUnknownCostTokens is the same for tokens without a known price.
-func (phase *execFakePhaseService) AddUnknownCostTokens(tokens int) error {
-	return errExecTestNotUsedError
-}
-
-// AddCodexUsage is the same for one Codex call.
-func (phase *execFakePhaseService) AddCodexUsage(tokens int) error {
-	return errExecTestNotUsedError
-}
-
-// ContinuePhase changes nothing, like the real one.
-func (*execFakePhaseService) ContinuePhase(sharedmodels.ProjectPhase) error { return nil }
-
-// CancelPhase is the same as BlockPhase: both stop the phase with a reason.
-func (phase *execFakePhaseService) CancelPhase(phaseToCancel sharedmodels.ProjectPhase, reason string) error {
-	return phase.BlockPhase(phaseToCancel, reason)
 }
 
 // AppendAudit is never used by forge exec.

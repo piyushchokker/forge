@@ -12,11 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"harness_cli/internal/adapters/eventadapters"
 	"harness_cli/internal/apperrors/deployerrors"
 	"harness_cli/internal/apperrors/monitorerrors"
-	"harness_cli/internal/apperrors/sharederrors"
-	"harness_cli/internal/mappers/sharedmappers"
 	"harness_cli/internal/models/deploymodels"
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
@@ -88,7 +85,6 @@ const (
 // Other fixed values of the update flow.
 const (
 	updateAcceptQuestionID        = "update_accept"
-	liveForgeDirectory            = "" // the live Forge folder itself, not one of the workspaces in it
 	updateFallbackErrorCode       = "internal_error"
 	updateLockFindingPath         = "forge.lock"
 	updateMissingConnectorVersion = "none"
@@ -149,7 +145,6 @@ func firstMissingUpdateDependency(dependencies types.UpdateDependencies) string 
 		{"CoreAdapter", dependencies.CoreAdapter == nil},
 		{"EventSink", dependencies.EventSink == nil},
 		{"WorkspaceRepository", dependencies.WorkspaceRepository == nil},
-		{"StateLock", dependencies.StateLock == nil},
 		{"CandidateFactory", dependencies.CandidateFactory == nil},
 		{"ShadowRunService", dependencies.ShadowRunService == nil},
 		{shared.DependencyNameLogger, dependencies.Logger == nil},
@@ -748,40 +743,22 @@ func (service *UpdateServiceImpl) proposeCandidate(ctx context.Context, run *upd
 	if err != nil {
 		return err
 	}
-	problems, err := takeProposal(run, firstResult)
-	if err != nil {
-		return err
-	}
+	candidateSpec, problems := checkUpdateProposal(firstResult, run.liveSpec.ID, run.candidate.SpecService)
 	if len(problems) > 0 {
-		if err := service.repairProposal(ctx, run, architect, firstResult.SessionID, problems); err != nil {
+		candidateSpec, err = service.repairProposal(ctx, run, architect, firstResult.SessionID, problems)
+		if err != nil {
 			return err
 		}
-	}
-	addCandidateNodeIDs(run)
-	run.record.CandidateSpecHash, err = run.candidate.SpecService.SpecHash(run.candidateSpec)
-	return err
-}
-
-// takeProposal checks one proposal, saves its spec as the candidate's spec.yaml and lints it there, like a design. It
-// returns the problems the repair must fix; with none, run.candidateSpec is the accepted spec.
-func takeProposal(run *updateRun, result types.AgentRunResult) ([]string, error) {
-	candidateSpec, schemaNote, problems := checkUpdateProposal(result, run.liveSpec.ID, run.candidate.SpecService)
-	if len(problems) > 0 {
-		return problems, nil
 	}
 	// The framework stays the live one: the architect never sets the target.
 	candidateSpec.Target = run.liveSpec.Target
 	if err := run.candidate.SpecRepository.SaveSpec(designmodels.DefaultSpecPath, candidateSpec); err != nil {
-		return nil, err
-	}
-	lintProblems, lintWarnings, err := lintCandidateSpec(run.candidate.SpecLintService)
-	if err != nil || len(lintProblems) > 0 {
-		return lintProblems, err
+		return err
 	}
 	run.candidateSpec = candidateSpec
-	run.record.SchemaNote = schemaNote
-	run.record.Warnings = lintWarnings
-	return nil, nil
+	addCandidateNodeIDs(run)
+	run.record.CandidateSpecHash, err = run.candidate.SpecService.SpecHash(candidateSpec)
+	return err
 }
 
 // loadUpdateArchitect loads the architect profile and its system prompt (S08); their errors come back unchanged.
@@ -833,30 +810,24 @@ func (service *UpdateServiceImpl) runArchitect(ctx context.Context, run *updateR
 		return types.AgentRunResult{}, err
 	}
 	run.record.ArchitectCostUSD += result.Usage.CostUSD
-	run.record.ArchitectUnknownCostTokens += shared.UnknownCostTokensOf(result.Usage)
-	run.record.CostQuality = shared.MergeCostQuality(run.record.CostQuality, shared.CostQualityOf(result.Usage))
 	return result, nil
 }
 
 // repairProposal runs the one repair in the same session; a first run without a session id cannot be repaired,
 // and a repair that still has problems is ErrUpdateProposalInvalid with at most 20 of them (R12).
-func (service *UpdateServiceImpl) repairProposal(ctx context.Context, run *updateRun, architect updateArchitect, sessionID string, problems []string) error {
+func (service *UpdateServiceImpl) repairProposal(ctx context.Context, run *updateRun, architect updateArchitect, sessionID string, problems []string) (*designmodels.WorkflowSpec, error) {
 	if sessionID == "" {
-		return monitorerrors.NewErrUpdateProposalInvalid(limitUpdateProblems(problems))
+		return nil, monitorerrors.NewErrUpdateProposalInvalid(limitUpdateProblems(problems))
 	}
-	eventadapters.EmitRepair(service.Dependencies.EventSink, run.record.UpdateID, "update proposal: "+problems[0], 1)
 	repairResult, err := service.runArchitect(ctx, run, architect, buildUpdateRepairPrompt(problems), sessionID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	repairProblems, err := takeProposal(run, repairResult)
-	if err != nil {
-		return err
-	}
+	candidateSpec, repairProblems := checkUpdateProposal(repairResult, run.liveSpec.ID, run.candidate.SpecService)
 	if len(repairProblems) > 0 {
-		return monitorerrors.NewErrUpdateProposalInvalid(limitUpdateProblems(repairProblems))
+		return nil, monitorerrors.NewErrUpdateProposalInvalid(limitUpdateProblems(repairProblems))
 	}
-	return nil
+	return candidateSpec, nil
 }
 
 // buildUpdateRepairPrompt lists the problems of the first proposal, one "- <problem>" line each.
@@ -1285,16 +1256,11 @@ func (service *UpdateServiceImpl) installCandidate(ctx context.Context, run *upd
 		return nil, service.failUpdate(run.record, err)
 	}
 	service.logStage(run.record, updateStageInstall)
-	// Check that the state lock is free before live is touched, so a busy project stops here instead of after
-	// the live workflow was undeployed.
-	if err := shared.ChangeStateUnderLock(service.Dependencies.StateLock, service.Dependencies.Logger, func() error { return nil }); err != nil {
-		return nil, service.failUpdate(run.record, err)
-	}
 	if _, err := service.Dependencies.DeployService.Undeploy(installContext); err != nil {
 		return nil, service.failUpdate(run.record, monitorerrors.NewErrUpdateInstallFailed(updateStepUndeploy, err))
 	}
 	candidateNodeIDs, liveNodeIDs := specNodeIDs(run.candidateSpec), specNodeIDs(run.liveSpec)
-	if err := service.installWorkspace(run.record.Candidate, candidateNodeIDs, liveNodeIDs, run.record.ReportPath); err != nil {
+	if err := service.Dependencies.WorkspaceRepository.InstallIntoLive(run.record.Candidate, candidateNodeIDs, liveNodeIDs, run.record.ReportPath); err != nil {
 		return nil, service.recoverLive(installContext, run, updateStepInstall, err)
 	}
 	if recordNewVersion {
@@ -1307,39 +1273,6 @@ func (service *UpdateServiceImpl) installCandidate(ctx context.Context, run *upd
 		return nil, service.recoverLive(installContext, run, updateStepDeploy, err)
 	}
 	return deployment, nil
-}
-
-// installWorkspace copies a workspace into the live folders. The workspace has an old copy of state.json, and other
-// commands counted since then, so the live costs are put into that copy first. The lock is held all the time, so no
-// count can come in between.
-func (service *UpdateServiceImpl) installWorkspace(source monitormodels.UpdateWorkspace, sourceNodeIDs []string, otherNodeIDs []string, reportPath string) error {
-	return shared.ChangeStateUnderLock(service.Dependencies.StateLock, service.Dependencies.Logger, func() error {
-		if err := service.takeLiveCosts(source); err != nil {
-			return err
-		}
-		return service.Dependencies.WorkspaceRepository.InstallIntoLive(source, sourceNodeIDs, otherNodeIDs, reportPath)
-	})
-}
-
-// takeLiveCosts writes the costs and calls of the live state.json into the one of the workspace. The phases and the gates
-// of the workspace stay, because they belong to the version that it installs. A live file that is missing or broken has
-// no costs to keep, and must not stop the way back to the version that ran before.
-func (service *UpdateServiceImpl) takeLiveCosts(workspace monitormodels.UpdateWorkspace) error {
-	liveState, err := service.Dependencies.WorkspaceRepository.FindState(liveForgeDirectory)
-	var liveStateCorrupt *sharederrors.ErrProjectStateCorrupt
-	if errors.Is(err, fs.ErrNotExist) || errors.As(err, &liveStateCorrupt) {
-		service.Dependencies.Logger.Warn("the live costs are lost, because state.json cannot be read", "error", err)
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	workspaceState, err := service.Dependencies.WorkspaceRepository.FindState(workspace.ForgeDirectory)
-	if err != nil {
-		return err
-	}
-	stateToInstall := sharedmappers.ToStateWithCostsOf(*workspaceState, *liveState)
-	return service.Dependencies.WorkspaceRepository.SaveState(workspace.ForgeDirectory, &stateToInstall)
 }
 
 // guardFrameworkIsSigned refuses an update when config.json names another framework than the signed contract. Nobody
@@ -1375,7 +1308,7 @@ func (service *UpdateServiceImpl) recoverLive(ctx context.Context, run *updateRu
 // restoreBaseline mirrors the baseline into the live folders (deleting the candidate's extra node folders) and
 // deploys it again with the framework it ran on. Any failure leaves the update recovery_failed (R29).
 func (service *UpdateServiceImpl) restoreBaseline(ctx context.Context, record *monitormodels.UpdateRecord, baselineNodeIDs []string, candidateNodeIDs []string) error {
-	if err := service.installWorkspace(record.Baseline, baselineNodeIDs, candidateNodeIDs, ""); err != nil {
+	if err := service.Dependencies.WorkspaceRepository.InstallIntoLive(record.Baseline, baselineNodeIDs, candidateNodeIDs, ""); err != nil {
 		return service.markRecoveryFailed(record, updateStepRestore, err)
 	}
 	if _, err := service.Dependencies.DeployService.RestoreDeployment(ctx, record.DeployTarget, record.LiveFramework); err != nil {
@@ -1621,8 +1554,6 @@ func updateResultOf(record *monitormodels.UpdateRecord, goodCanaryRuns int, node
 		GoodCanaryRuns:     goodCanaryRuns,
 		Cause:              record.Cause,
 		Reasons:            record.Reasons,
-		SchemaNote:         record.SchemaNote,
-		Warnings:           record.Warnings,
 	}
 	if record.Plan != nil {
 		result.Bump = record.Plan.Bump

@@ -37,7 +37,7 @@ type acceptanceService struct {
 	simulationOutputReader types.SimulationOutputReader
 	acceptanceRepository   types.AcceptanceRepository
 	secretScanner          types.SecretScanner
-	frameworkChangeService types.FrameworkChangeService // required: nil makes every use an error
+	frameworkChangeService types.FrameworkChangeService // nil = no check
 	logger                 *slog.Logger
 	currentTime            func() time.Time
 }
@@ -282,10 +282,7 @@ func (service *acceptanceService) makeSureSimulatePhaseIsRunning(ctx context.Con
 		return err
 	}
 	if state.Phases[sharedmodels.PhaseSimulate].Status == sharedmodels.PhaseStatusRunning {
-		if err := intake.CheckFrameworkAndSpec(ctx, service.frameworkChangeService); err != nil {
-			return err
-		}
-		return service.phaseService.ContinuePhase(sharedmodels.PhaseSimulate)
+		return intake.CheckFrameworkAndSpec(ctx, service.frameworkChangeService)
 	}
 	return service.phaseService.StartPhase(sharedmodels.PhaseSimulate)
 }

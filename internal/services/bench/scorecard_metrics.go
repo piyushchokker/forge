@@ -222,9 +222,7 @@ type scorecardSums struct {
 	supportedClaims, checkedClaims, validVariants, variants             int
 	verified, oracleSuccess, oracleTasks, falsePass, verifiedWithOracle int
 	easyTasks, easyWithinTarget                                         int
-	totalCost, totalLegacyCost, totalWallMinutes, maxWallMinutes        float64
-	unknownCostTokens                                                   int
-	costQuality                                                         sharedmodels.CostQuality
+	totalCost, totalWallMinutes, maxWallMinutes                         float64
 }
 
 // BuildScorecardHeadline sums scored tasks (blocked rows are ignored).
@@ -257,9 +255,6 @@ func scorecardAddTaskToSums(sums *scorecardSums, task benchmodels.ScorecardTask)
 	sums.variants += task.SpecValidity.Denominator
 	addVerdictsToSums(sums, task)
 	sums.totalCost += task.CostUSD
-	sums.totalLegacyCost += task.LegacyCostUSD
-	sums.unknownCostTokens += task.UnknownCostTokens
-	sums.costQuality = shared.MergeCostQuality(sums.costQuality, task.CostQuality)
 	wallMinutes := task.WallSeconds / scorecardSecondsPerMinute
 	sums.totalWallMinutes += wallMinutes
 	if wallMinutes > sums.maxWallMinutes {
@@ -306,9 +301,6 @@ func fillHeadlineFromSums(headline benchmodels.ScorecardHeadline, sums scorecard
 	headline.FalsePassRate = NewScorecardRate(sums.falsePass, sums.verifiedWithOracle)
 	headline.LatencyTargetMetRate = NewScorecardRate(sums.easyWithinTarget, sums.easyTasks)
 	headline.TotalCostUSD = sums.totalCost
-	headline.LegacyCostUSD = sums.totalLegacyCost
-	headline.UnknownCostTokens = sums.unknownCostTokens
-	headline.CostQuality = sums.costQuality
 	headline.MaxWallMinutes = sums.maxWallMinutes
 	if headline.TasksScored > 0 {
 		headline.MeanCostUSD = sums.totalCost / float64(headline.TasksScored)

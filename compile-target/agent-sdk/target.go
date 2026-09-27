@@ -56,20 +56,18 @@ func (target *AgentSDKTarget) Name() string {
 	return AgentSDKTargetName
 }
 
-// CheckSpec lists every part of the spec this target cannot build, in a fixed order.
-func (target *AgentSDKTarget) CheckSpec(spec *designmodels.WorkflowSpec, intent *intakemodels.IntentContract) []designmodels.SpecValidationProblem {
-	return definitions.ProblemsOf(findUnsupportedParts(spec, intent))
-}
-
 // Compile writes the Agent SDK project of a spec into out and says what it wrote.
 func (target *AgentSDKTarget) Compile(spec *designmodels.WorkflowSpec, intent *intakemodels.IntentContract, out types.FileStore) (buildmodels.CompileResult, error) {
-	// 1. Refuse what CheckSpec reports, before any write.
-	if err := definitions.FirstRefusal(findUnsupportedParts(spec, intent)); err != nil {
+	// 1. The spec's work must be one agent node, fed by at most one trigger node.
+	agentNode, triggerNodeIdentifier, err := findAgentRoot(spec)
+	if err != nil {
 		return buildmodels.CompileResult{}, err
 	}
-	// 2. The spec's work is one agent node.
-	agentNode, _, err := findAgentRoot(spec)
-	if err != nil {
+	// 2. Only the edge [trigger, agent] may exist, and the agent may not use fields the target cannot compile.
+	if err := checkAgentEdges(spec, agentNode.ID, triggerNodeIdentifier); err != nil {
+		return buildmodels.CompileResult{}, err
+	}
+	if err := checkAgentUnmappableFields(agentNode); err != nil {
 		return buildmodels.CompileResult{}, err
 	}
 	// 3. Hash the spec: the hash goes into agent.ts, package.json and the result.
@@ -77,7 +75,7 @@ func (target *AgentSDKTarget) Compile(spec *designmodels.WorkflowSpec, intent *i
 	if err != nil {
 		return buildmodels.CompileResult{}, err
 	}
-	// 4. Turn the spec into the agent definition.
+	// 4. Turn the spec into the agent definition; anything the target cannot map stops here, before any write.
 	definition, err := BuildAgentDefinition(spec, intent, specHash)
 	if err != nil {
 		return buildmodels.CompileResult{}, err

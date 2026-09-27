@@ -313,8 +313,7 @@ func (service *claimRecheckService) askResearcher(ctx context.Context, researche
 	}
 	callContext, cancelCall := context.WithTimeout(ctx, service.claimRecheckCallTimeout())
 	defer cancelCall()
-	agentResult, runError := shared.RunHelperModel(callContext, service.dependencies.CoreAdapter, request, types.ModelRoleClaimRecheck,
-		service.dependencies.EventSink, service.currentTime)
+	agentResult, runError := service.dependencies.CoreAdapter.Run(callContext, request, service.dependencies.EventSink)
 	if ctx.Err() != nil {
 		return types.AgentRunResult{}, "", monitorerrors.NewErrClaimRecheckCancelled(ctx.Err())
 	}

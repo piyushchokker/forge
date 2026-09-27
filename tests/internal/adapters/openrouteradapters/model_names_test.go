@@ -44,7 +44,6 @@ func TestSidecarEnvironmentPointsTheSDKAtOpenRouterWithTheUsersKey(t *testing.T)
 		"ANTHROPIC_API_KEY=",
 		"CLAUDE_CODE_USE_BEDROCK=",
 		"CLAUDE_CODE_USE_VERTEX=",
-		"CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1",
 	}
 	if len(environment) != len(expected) {
 		t.Fatalf("expected %v, got %v", expected, environment)

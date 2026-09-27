@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
@@ -17,9 +16,7 @@ import (
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/repositories/designrepositories"
 	"harness_cli/internal/repositories/intakerepositories"
-	"harness_cli/internal/services/intake"
 	"harness_cli/internal/storage"
-	"harness_cli/internal/testutil"
 )
 
 // frameworkWriteConfig edits the framework in .forge/config.json like the user does with an editor.
@@ -229,10 +226,7 @@ func TestADeployedWorkflowStaysLiveAfterAConfigChangeWithTheRealBinary(t *testin
 		t.Errorf("deployment after --abort = %s, want it deployed", status)
 	}
 
-	// 3. A scheduled run that is due is refused, and status, runs and monitor say why. The test project's contract is
-	// from before the target existed, and D62 lets such a run go on (see the test below); a signed target makes this
-	// the contract every project signed by Forge has.
-	frameworkGiveContractATarget(t, workingDirectory)
+	// 3. A scheduled run that is due is refused, and status, runs and monitor say why.
 	frameworkMakeARunDue(t, workingDirectory)
 	_, runErrors, runExit := runForgeWithEnvironment(t, workingDirectory, environment, "runs", "start", "--scheduled")
 	if runExit != 6 {
@@ -280,7 +274,6 @@ func TestApproveStopsAndRejectFinishesAfterAConfigChangeWithTheRealBinary(t *tes
 	workingDirectory := t.TempDir()
 	environment := waveTwelveDeployedProject(t, workingDirectory)
 	runID := frameworkWaitingRun(t, workingDirectory, environment)
-	frameworkGiveContractATarget(t, workingDirectory) // a contract without a target lets the approval go on (D62)
 	frameworkWriteConfig(t, workingDirectory, "crewai")
 	failingEnvironment := waveTwelveWithFakeNode(environment, waveTwelveNodeScript(t, workingDirectory, waveTwelveOtherFailureCode))
 
@@ -301,10 +294,7 @@ func frameworkWaitingRun(t *testing.T, workingDirectory string, environment []st
 	t.Helper()
 
 	approvalFolder := filepath.Join(workingDirectory, ".forge", "approvals")
-	// The deadline is relative to now, so the approval never expires because of the date the test runs on.
-	requestedAt := time.Now().UTC().Format(time.RFC3339)
-	timeoutAt := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
-	entry := `{"node_id":"approve_post","status":"pending","channel":"email","summary":"post","payload":null,"requested_at":"` + requestedAt + `","timeout_at":"` + timeoutAt + `"}`
+	entry := `{"node_id":"approve_post","status":"pending","channel":"email","summary":"post","payload":null,"requested_at":"2026-12-10T10:00:00Z","timeout_at":"2026-12-11T10:00:00Z"}`
 	scriptText := "#!/bin/sh\nfor lastArgument; do :; done\nmkdir -p '" + approvalFolder + "'\n" +
 		`printf '{"schema_version":1,"run_id":"%s","entries":[` + entry + `]}' "$lastArgument" > '` + approvalFolder + `'/"$lastArgument".json` + "\nexit 3\n"
 	scriptPath := filepath.Join(workingDirectory, "fake-node-waiting.sh")
@@ -371,64 +361,4 @@ func frameworkMakeARunDue(t *testing.T, workingDirectory string) {
 		t.Fatal(err)
 	}
 	waveSixWriteForgeSubfolderFile(t, workingDirectory, filepath.Join("deploy", "deployment.json"), string(content))
-}
-
-// frameworkGiveContractATarget makes the signed contract name typescript as its target, and signs it again with the
-// same hash rule, like a project signed by this Forge. The deployed spec and deployment record stay as they were.
-func frameworkGiveContractATarget(t *testing.T, workingDirectory string) {
-	t.Helper()
-
-	intentRepository := intakerepositories.NewIntentRepository(storage.NewLocalFileStore(filepath.Join(workingDirectory, ".forge")))
-	intent, err := intentRepository.FindIntent()
-	if err != nil {
-		t.Fatalf("could not load the contract: %v", err)
-	}
-	intent.Target = &sharedmodels.ProductTarget{Framework: "typescript", Hosting: sharedmodels.HostingThisComputer}
-	signature := intent.Signature
-	intent.Signature = nil
-	signature.ContentHash, err = intake.NewIntentService(intentRepository, testutil.DiscardLogger()).IntentHash(intent)
-	if err != nil {
-		t.Fatalf("could not hash the contract: %v", err)
-	}
-	intent.Signature = signature
-	if err := intentRepository.SaveIntent(intent); err != nil {
-		t.Fatalf("could not save the contract: %v", err)
-	}
-}
-
-// F02, D62: a deployed project whose contract has no target (made before the target existed) goes on running after a
-// later login of an old Forge changed the framework in config.json. The run does not write config.json.
-func TestAnOldContractWithoutATargetKeepsRunningAfterAConfigChangeWithTheRealBinary(t *testing.T) {
-	workingDirectory := t.TempDir()
-	environment := waveTwelveDeployedProject(t, workingDirectory)
-	environment = waveTwelveWithFakeNode(environment, waveTwelveNodeScript(t, workingDirectory, waveTwelveOtherFailureCode))
-	frameworkWriteConfig(t, workingDirectory, "python")
-	configBefore := readForgeFile(t, workingDirectory, "config.json")
-
-	_, errorOutput, exitCode := runForgeWithEnvironment(t, workingDirectory, environment, "runs", "start")
-
-	if exitCode == 6 {
-		t.Errorf("runs start: exit = 6, stderr = %q; want the run to go on", errorOutput)
-	}
-	if !bytes.Equal(configBefore, readForgeFile(t, workingDirectory, "config.json")) {
-		t.Error("the run changed config.json")
-	}
-}
-
-// F1 (a), D89: the contract is a draft for typescript, config.json now says crewai, and resume runs with an answers
-// file that says yes to the sign question. An answers file is not a person, so nothing is signed: exit 6.
-func TestResumeWithAnAnswersFileDoesNotSignAnotherFrameworkWithTheRealBinary(t *testing.T) {
-	workingDirectory, environment := waveFourIntakeDraft(t)
-	frameworkWriteConfig(t, workingDirectory, "crewai")
-	answersPath := waveFourWriteAnswers(t, workingDirectory, `{"schema_version":1,"answers":{"pipeline.sign_intent":"yes"}}`)
-	intentBefore := readForgeFile(t, workingDirectory, "intent.yaml")
-
-	_, errorOutput, exitCode := runForgeWithEnvironment(t, workingDirectory, environment, "resume", "--answers", answersPath)
-
-	if exitCode != 6 || !strings.Contains(errorOutput, "typescript") || !strings.Contains(errorOutput, "crewai") {
-		t.Errorf("exit = %d, stderr = %q; want 6 naming typescript and crewai", exitCode, errorOutput)
-	}
-	if !bytes.Equal(intentBefore, readForgeFile(t, workingDirectory, "intent.yaml")) {
-		t.Error("the refused signing changed intent.yaml")
-	}
 }

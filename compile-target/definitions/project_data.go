@@ -69,7 +69,10 @@ func failureNotifyTarget(spec *designmodels.WorkflowSpec, intent *intakemodels.I
 
 // buildEveryNodeTemplateData builds the template data of every node, in spec order.
 func buildEveryNodeTemplateData(spec *designmodels.WorkflowSpec, orderedNodes []designmodels.SpecNode) (map[string]types.NodeTemplateData, error) {
-	runPositions := runPositionsOf(orderedNodes)
+	runPositions := map[string]int{}
+	for position, node := range orderedNodes {
+		runPositions[node.ID] = position
+	}
 	nodeDataByID := map[string]types.NodeTemplateData{}
 	for _, node := range spec.Nodes {
 		definitionJSON, err := buildNodeDefinition(spec, node, runPositions)

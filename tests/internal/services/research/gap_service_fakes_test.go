@@ -380,7 +380,7 @@ type gapTestOptions struct {
 type gapTestHarness struct {
 	service            types.GapService
 	store              *gapRecordingStore
-	phaseService       *testutil.ContinuedPhasesRecorder
+	phaseService       types.PhaseService
 	researchRepository types.ResearchRepository
 	core               *fakeGapCoreAdapter
 	intents            *fakeGapIntentService
@@ -406,7 +406,7 @@ func newGapTestHarness(t *testing.T, options gapTestOptions) *gapTestHarness {
 	logOutput := &bytes.Buffer{}
 	harness := &gapTestHarness{
 		store:              store,
-		phaseService:       &testutil.ContinuedPhasesRecorder{PhaseService: newTestPhaseService(store, clock)},
+		phaseService:       newTestPhaseService(store, clock),
 		researchRepository: researchrepositories.NewResearchRepository(store),
 		core:               &fakeGapCoreAdapter{},
 		intents:            &fakeGapIntentService{intent: gapTestIntent()},
@@ -417,9 +417,6 @@ func newGapTestHarness(t *testing.T, options gapTestOptions) *gapTestHarness {
 	harness.core.result = gapTestCompletedResult(gapTestProposalJSON(t, gapTestDefaultProposal()))
 	if !options.skipInit && !options.skipIntake {
 		harness.passPhase(t, sharedmodels.PhaseIntake, sharedmodels.GateIntentSigned)
-	}
-	if options.frameworkChangeService == nil {
-		options.frameworkChangeService = &testutil.FakeFrameworkChangeService{}
 	}
 	harness.service = research.NewGapService(types.GapDependencies{
 		PhaseService:           harness.phaseService,

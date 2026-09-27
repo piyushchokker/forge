@@ -3,10 +3,9 @@ package agentcommands
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
-
-	"harness_cli/internal/mappers/sharedmappers"
 )
 
 // View draws the live area under the scrollback: what is streaming now, the spinner, and the prompt box (or the
@@ -18,8 +17,7 @@ func (model *SessionModel) View() string {
 		sections = append(sections, live)
 	}
 	if model.Busy && model.Question == nil {
-		sections = append(sections, renderSpinnerLine(model.styles, model.spinnerFrame, model.elapsedSinceTurnStart(), model.Usage.CompletionTokens))
-		sections = append(sections, model.styles.dim.Render(model.statusLineText()))
+		sections = append(sections, renderSpinnerLine(model.styles, model.spinnerFrame, time.Since(model.turnStartedAt), model.Usage.CompletionTokens))
 	}
 	sections = append(sections, model.inputView())
 	return "\n" + strings.Join(sections, "\n\n")
@@ -94,11 +92,15 @@ func (model *SessionModel) footerView() string {
 	if model.FooterNotice != "" {
 		left = "  " + model.FooterNotice
 	}
-	costText := sharedmappers.CostText(model.sessionCostParts())
-	right := fmt.Sprintf("%s · ● %s · %s  ", model.Session.Model, effortLabel(model.Session.ReasoningEffort), costText)
+	right := fmt.Sprintf("%s · ● %s · %s  ", model.Session.Model, effortLabel(model.Session.ReasoningEffort), formatCost(model.Usage.CostUSD))
 	gap := safeWidth(model.width) - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
 		return model.styles.faint.Render(left)
 	}
 	return model.styles.faint.Render(left) + strings.Repeat(" ", gap) + model.styles.dim.Render(right)
+}
+
+// formatCost writes a cost in dollars.
+func formatCost(costUSD float64) string {
+	return fmt.Sprintf("$%.2f", costUSD)
 }

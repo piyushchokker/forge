@@ -270,7 +270,7 @@ func (service *deployService) deployProduct(ctx context.Context, framework strin
 		return nil, err
 	}
 	if err := service.deployer.Install(ctx, entry); err != nil {
-		return nil, service.blockDeployPhase(ctx, service.schedulerError("install", err))
+		return nil, service.blockDeployPhase(service.schedulerError("install", err))
 	}
 
 	// 6. Save the canary deployment; when that fails, take the entry out again.
@@ -297,8 +297,7 @@ func (service *deployService) guardDeployCanStart(ctx context.Context, target st
 	if err := service.guardVerifyAndSimulationPassed(); err != nil {
 		return err
 	}
-	// The deploy service of `forge update` gets the explicit unchecked service (intake.NewUncheckedFrameworkService):
-	// it must always bring the old version back.
+	// The deploy service of `forge update` has no check service: it must always bring the old version back.
 	return intake.CheckFrameworkAndSpec(ctx, service.frameworkChangeService)
 }
 
@@ -486,9 +485,12 @@ func (service *deployService) recordStoppedFireTime(deployment *deploymodels.Dep
 }
 
 // checkDeployedFramework compares the framework this deployment runs on with config.json and the signed contract. A run
-// asks nobody, so a difference stops it.
+// asks nobody, so a difference stops it. Without the check service nothing is compared.
 func (service *deployService) checkDeployedFramework(deployment *deploymodels.Deployment) error {
-	return intake.CheckFrameworkBeforeRun(service.frameworkChangeService, deployment.Framework)
+	if service.frameworkChangeService == nil {
+		return nil
+	}
+	return service.frameworkChangeService.CheckFrameworkBeforeRun(deployment.Framework)
 }
 
 // checkFrameworkBeforeApproval checks an approval, because it starts the waiting run again. A reject only stops
@@ -815,15 +817,10 @@ func schedulerUnavailableReason(startError *exec.Error) string {
 	return startError.Err.Error()
 }
 
-// blockDeployPhase blocks (or, after Ctrl-C, cancels) phase deploy with the install failure as the reason and returns
-// that failure. The saved phase is the same for both.
-func (service *deployService) blockDeployPhase(ctx context.Context, installError error) error {
+// blockDeployPhase blocks phase deploy with the install failure as the reason and returns that failure.
+func (service *deployService) blockDeployPhase(installError error) error {
 	service.logger.Error("installing the scheduler entry failed", "error", installError)
-	stopPhase := service.phaseService.BlockPhase
-	if errors.Is(ctx.Err(), context.Canceled) {
-		stopPhase = service.phaseService.CancelPhase
-	}
-	if err := stopPhase(sharedmodels.PhaseDeploy, installError.Error()); err != nil {
+	if err := service.phaseService.BlockPhase(sharedmodels.PhaseDeploy, installError.Error()); err != nil {
 		service.logger.Error("blocking phase deploy failed", "error", err)
 	}
 	return installError
@@ -1269,10 +1266,8 @@ func isLiveRunSummaryStatus(status string) bool {
 // values and every literal secret S13 finds redacted.
 func (service *deployService) saveRunOutput(run liveRun, trigger string, attemptStartedAt time.Time, nodeResult types.NodeRunResult) error {
 	header := fmt.Sprintf(outputHeaderFormat, trigger, attemptStartedAt.UTC().Format(time.RFC3339), nodeResult.ExitCode)
-	// Each stream is hidden on its own, so the start of a value that ends a cut stream is found.
-	stdout := build.HideSecrets(string(nodeResult.Stdout), run.secrets.SecretValues)
-	stderr := build.HideSecrets(string(nodeResult.Stderr), run.secrets.SecretValues)
-	text := header + deployOutputWithTrailingNewline(stdout) + deployOutputWithTrailingNewline(stderr)
+	text := header + deployOutputWithTrailingNewline(string(nodeResult.Stdout)) + deployOutputWithTrailingNewline(string(nodeResult.Stderr))
+	text = build.RedactSecretValues(text, run.secrets.SecretValues)
 	if err := service.runRepository.AppendRunOutput(run.runID, shared.RedactText(text, service.secretScanner)); err != nil {
 		return savingDeployFilesError(service.logger, err)
 	}

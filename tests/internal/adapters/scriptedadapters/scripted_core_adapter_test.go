@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -100,7 +99,7 @@ func TestScriptedCoreReplaysTheMatchingEntry(t *testing.T) {
 		t.Errorf("expected the scripted structured output, got %s", result.StructuredOutputJSON)
 	}
 	expectedUsage := types.Usage{Model: testModel, InputTokens: 1200, OutputTokens: 300, CostUSD: 0.0315}
-	if !reflect.DeepEqual(result.Usage, expectedUsage) {
+	if result.Usage != expectedUsage {
 		t.Errorf("expected usage %+v (blank model filled from the request), got %+v", expectedUsage, result.Usage)
 	}
 }

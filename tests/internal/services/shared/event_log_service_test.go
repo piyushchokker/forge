@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +56,7 @@ func (eventLogReadFailingFileStore) ReadFile(string) ([]byte, error) {
 func newTestEventLogService(fileStore types.FileStore, buildCostRecorder types.BuildCostRecorder, redactor types.EventRedactor) types.EventLogService {
 	eventRepository := sharedrepositories.NewEventRepository(fileStore)
 	sessionRepository := sharedrepositories.NewSessionRepository(fileStore)
-	return shared.NewEventLogService(eventRepository, sessionRepository, buildCostRecorder, redactor, sharedrepositories.NewEventTextRepository(fileStore), testutil.DiscardLogger(), testutil.FixedClock())
+	return shared.NewEventLogService(eventRepository, sessionRepository, buildCostRecorder, redactor, testutil.DiscardLogger(), testutil.FixedClock())
 }
 
 // readEventLogLines returns the stored lines without their newlines (none when the file is missing).
@@ -195,13 +194,13 @@ func TestCoreErrorsReportTheirExitAndErrorCodes(t *testing.T) {
 		{name: "invalid event", err: sharederrors.NewErrInvalidEvent("type", `"chat" is not a known event type`),
 			expectedExitCode: 1, expectedErrorCode: "invalid_event", expectedMessage: `invalid event: type "chat" is not a known event type`},
 		{name: "event log corrupt", err: corruptLineError,
-			expectedExitCode: 1, expectedErrorCode: "event_log_corrupt", expectedMessage: "events.jsonl line 4 is corrupt: line is blank; remove that line and run the command again"},
+			expectedExitCode: 1, expectedErrorCode: "event_log_corrupt", expectedMessage: "events.jsonl line 4 is corrupt: line is blank"},
 		{name: "event log corrupt keeps its cause", err: sharederrors.NewErrEventLogCorrupt(3, "not valid JSON", diskFullError),
 			expectedExitCode: 1, expectedErrorCode: "event_log_corrupt", wrappedCause: diskFullError},
 		{name: "saving event", err: sharederrors.NewErrSavingEvent(diskFullError),
 			expectedExitCode: 1, expectedErrorCode: "event_save_failed", expectedMessage: "could not save the event: disk full", wrappedCause: diskFullError},
 		{name: "loading events", err: sharederrors.NewErrLoadingEvents(corruptLineError),
-			expectedExitCode: 1, expectedErrorCode: "event_load_failed", expectedMessage: "could not load events: events.jsonl line 4 is corrupt: line is blank; remove that line and run the command again", wrappedCause: corruptLineError},
+			expectedExitCode: 1, expectedErrorCode: "event_load_failed", expectedMessage: "could not load events: events.jsonl line 4 is corrupt: line is blank", wrappedCause: corruptLineError},
 		{name: "session not found", err: sharederrors.NewErrSessionNotFound("sess-1"),
 			expectedExitCode: 3, expectedErrorCode: "session_not_found", expectedMessage: `no session record for "sess-1"`},
 		{name: "saving session", err: sharederrors.NewErrSavingSession("sess-1", diskFullError),
@@ -325,7 +324,7 @@ func TestEmitStampsTimeVersionAndAppendsOneLine(t *testing.T) {
 	})
 }
 
-// T48 (R15, edge case E37): a schema_version set by the caller is overwritten with the current one (2 since feature 012).
+// T48 (R15, edge case E37): a schema_version set by the caller is overwritten with 1.
 func TestEmitOverwritesACallerSchemaVersion(t *testing.T) {
 	fileStore := storage.NewMemoryFileStore()
 	service := newTestEventLogService(fileStore, &testutil.RecordingBuildCostRecorder{}, shared.NewPassThroughEventRedactor())
@@ -338,8 +337,8 @@ func TestEmitOverwritesACallerSchemaVersion(t *testing.T) {
 		t.Fatalf("expected no error, got %v", err)
 	}
 	storedLines := readEventLogLines(t, fileStore)
-	if len(storedLines) != 1 || decodeEventLine(t, storedLines[0]).SchemaVersion != 2 {
-		t.Errorf("expected one line with schema_version 2, got %v", storedLines)
+	if len(storedLines) != 1 || decodeEventLine(t, storedLines[0]).SchemaVersion != 1 {
+		t.Errorf("expected one line with schema_version 1, got %v", storedLines)
 	}
 }
 
@@ -554,7 +553,7 @@ func TestRunFinishedSavesTheSessionAndAddsTheCost(t *testing.T) {
 		CreatedAt:           testutil.FixedTime,
 		UpdatedAt:           testutil.FixedTime,
 	}
-	if !reflect.DeepEqual(storedRecord, expectedRecord) {
+	if storedRecord != expectedRecord {
 		t.Errorf("expected record %+v, got %+v", expectedRecord, storedRecord)
 	}
 	if !costsAreClose(recorder.AddedCostsUSD, []float64{0.0315}) {

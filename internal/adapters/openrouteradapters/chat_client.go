@@ -166,15 +166,8 @@ func readChatStatusError(response *http.Response) error {
 // chatStreamChunk is one server-sent event of the stream.
 type chatStreamChunk struct {
 	Choices []chatStreamChoice `json:"choices"`
-	Usage   *chatStreamUsage   `json:"usage"`
+	Usage   *types.ChatUsage   `json:"usage"`
 	Error   *chatStreamFailure `json:"error"`
-}
-
-// chatStreamUsage is what the call used. Cost is nil when OpenRouter sent none, which is not the same as free.
-type chatStreamUsage struct {
-	PromptTokens     int      `json:"prompt_tokens"`
-	CompletionTokens int      `json:"completion_tokens"`
-	Cost             *float64 `json:"cost"`
 }
 
 type chatStreamFailure struct {

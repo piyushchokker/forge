@@ -56,12 +56,6 @@ func NewStatusCommand(projectService types.ProjectService) *cobra.Command {
 // NewStatusCommandWithRuns builds `forge status [--json]`; it also shows the last run when that run was stopped before
 // it started. A nil run query service shows none.
 func NewStatusCommandWithRuns(projectService types.ProjectService, runQueryService types.RunQueryService) *cobra.Command {
-	return NewStatusCommandWithFramework(projectService, runQueryService, nil)
-}
-
-// NewStatusCommandWithFramework builds `forge status [--json]` that also shows one line when config.json does not
-// agree with the signed framework. A nil source shows none (it only decides what is shown, never a check).
-func NewStatusCommandWithFramework(projectService types.ProjectService, runQueryService types.RunQueryService, frameworkNotice types.FrameworkNoticeSource) *cobra.Command {
 	var printAsJSON bool
 
 	statusCommand := &cobra.Command{
@@ -75,18 +69,14 @@ func NewStatusCommandWithFramework(projectService types.ProjectService, runQuery
 				return err
 			}
 
-			// The runs are extra: runs that cannot be read are reported, they never hide the project's status.
-			newestRuns, runsError := newestRunOrNone(runQueryService)
+			newestRuns, err := newestRunOrNone(runQueryService)
+			if err != nil {
+				return err
+			}
 
 			// 2. Map to a DTO and print it as JSON or as text.
 			statusDTO := sharedmappers.ToProjectStatusDTO(state)
 			statusDTO.StoppedRun = sharedmappers.ToStoppedRunDTO(newestRuns)
-			if runsError != nil {
-				statusDTO.RunsError = runsError.Error()
-			}
-			if frameworkNotice != nil {
-				statusDTO.FrameworkNotice = frameworkNotice.FrameworkNotice()
-			}
 			if printAsJSON {
 				return PrintIndentedJSON(command.OutOrStdout(), statusDTO)
 			}
@@ -98,21 +88,14 @@ func NewStatusCommandWithFramework(projectService types.ProjectService, runQuery
 	return statusCommand
 }
 
-// printStatusText prints the four project lines, the build cost, the Codex calls, the phase table and a line
+// printStatusText prints the four project lines, the build cost, the phase table and a line
 // for every blocked or running phase.
 func printStatusText(output io.Writer, statusDTO shareddtos.ProjectStatusDTO) error {
 	fmt.Fprintf(output, "Project: %s\n", StatusPrintableText(statusDTO.Name))
 	fmt.Fprintf(output, "Goal:    %s\n", StatusPrintableText(statusDTO.Goal))
 	fmt.Fprintf(output, "Phase:   %s\n", StatusPrintableText(statusDTO.Phase))
 	fmt.Fprintf(output, "Created: %s\n", statusDTO.CreatedAt)
-	fmt.Fprintf(output, "Build cost: %s\n", sharedmappers.CostText(sharedmappers.CostParts{KnownUSD: statusDTO.BuildCostUSD,
-		UnknownTokens: statusDTO.UnknownCostTokens, HasUnknown: statusDTO.HasUnknownCost, IsEstimate: statusDTO.CostIsEstimate}))
-	if statusDTO.CodexCalls > 0 {
-		fmt.Fprintln(output, sharedmappers.CodexUsageText(statusDTO.CodexCalls, statusDTO.CodexTokens))
-	}
-	if statusDTO.LegacyBuildCostUSD > 0 {
-		fmt.Fprintf(output, "Legacy build cost: %s\n", sharedmappers.LegacyCostText(statusDTO.LegacyBuildCostUSD))
-	}
+	fmt.Fprintf(output, "Build cost: $%.2f\n", statusDTO.BuildCostUSD)
 	fmt.Fprintln(output)
 
 	if err := printPhaseTable(output, statusDTO.Phases); err != nil {
@@ -120,12 +103,6 @@ func printStatusText(output io.Writer, statusDTO shareddtos.ProjectStatusDTO) er
 	}
 	printBlockedAndRunningLines(output, statusDTO.Phases)
 	printStoppedRunLine(output, statusDTO.StoppedRun)
-	if statusDTO.FrameworkNotice != "" {
-		fmt.Fprintln(output, StatusPrintableText(statusDTO.FrameworkNotice))
-	}
-	if statusDTO.RunsError != "" {
-		fmt.Fprintf(output, "Runs:    could not be read: %s\n", StatusPrintableText(statusDTO.RunsError))
-	}
 	return nil
 }
 

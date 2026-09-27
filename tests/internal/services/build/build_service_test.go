@@ -135,30 +135,10 @@ func (phase *buildServiceFakePhaseService) BlockPhase(projectPhase sharedmodels.
 }
 
 // AddBuildCost records the cost; the build service must never call it (D07).
-func (phase *buildServiceFakePhaseService) AddBuildCost(costUSD float64, isEstimate bool) error {
+func (phase *buildServiceFakePhaseService) AddBuildCost(costUSD float64) error {
 	phase.callLog.add("AddBuildCost")
 	phase.addedBuildCosts = append(phase.addedBuildCosts, costUSD)
 	return nil
-}
-
-// AddUnknownCostTokens is the same for tokens without a known price.
-func (phase *buildServiceFakePhaseService) AddUnknownCostTokens(tokens int) error {
-	phase.callLog.add("AddUnknownCostTokens")
-	return nil
-}
-
-// AddCodexUsage is the same for one Codex call.
-func (phase *buildServiceFakePhaseService) AddCodexUsage(tokens int) error {
-	phase.callLog.add("AddCodexUsage")
-	return nil
-}
-
-// ContinuePhase changes nothing, like the real one.
-func (*buildServiceFakePhaseService) ContinuePhase(sharedmodels.ProjectPhase) error { return nil }
-
-// CancelPhase is the same as BlockPhase: both stop the phase with a reason.
-func (phase *buildServiceFakePhaseService) CancelPhase(phaseToCancel sharedmodels.ProjectPhase, reason string) error {
-	return phase.BlockPhase(phaseToCancel, reason)
 }
 
 // buildServiceFakeSpecService returns a fixed spec or error.
@@ -233,7 +213,6 @@ type buildServiceFakeCompileService struct {
 	spec           *designmodels.WorkflowSpec
 	memoryStore    *storage.MemoryFileStore
 	specHash       string
-	warnings       []string      // the warnings the fake compile result carries
 	errorsByCall   map[int]error // 1-based call number → error
 	calls          int
 	targetNames    []string
@@ -258,7 +237,7 @@ func (service *buildServiceFakeCompileService) Compile(ctx context.Context, targ
 	return buildmodels.CompileResult{
 		Target: buildmodels.CompileTargetTypeScript, OutDirectory: buildServiceTestProjectDirectory,
 		TemplatedFiles: 48, LLMFiles: 3, LLMOwnedFiles: []string{}, KeptFiles: []string{},
-		SpecHash: service.specHash, SpecID: service.spec.ID, NodeCount: len(service.spec.Nodes), Checked: true, Warnings: service.warnings,
+		SpecHash: service.specHash, SpecID: service.spec.ID, NodeCount: len(service.spec.Nodes), Checked: true,
 	}, nil
 }
 
@@ -348,7 +327,6 @@ type buildServiceCoreAnswer struct {
 	stopReason       string
 	err              error
 	costUSD          float64
-	costSource       string
 	cancelFirst      bool // cancel the build context before answering
 }
 
@@ -359,7 +337,6 @@ type buildServiceFakeCoreAdapter struct {
 	callLog        *buildServiceCallLog
 	answersByNode  map[string][]buildServiceCoreAnswer
 	defaultCosts   map[string]float64
-	costSource     string // the cost source of every default answer; "" is a usage without a source
 	kindsByNode    map[string]string
 	cancel         context.CancelFunc
 	requests       []types.AgentRunRequest
@@ -384,7 +361,7 @@ func (core *buildServiceFakeCoreAdapter) Run(ctx context.Context, request types.
 	result := types.AgentRunResult{
 		SessionID:            "session-" + nodeID,
 		StructuredOutputJSON: answer.structuredOutput,
-		Usage:                types.Usage{Model: "claude-opus-5-5", CostUSD: answer.costUSD, CostSource: answer.costSource},
+		Usage:                types.Usage{Model: "claude-opus-5-5", CostUSD: answer.costUSD},
 		StopReason:           answer.stopReason,
 		NumTurns:             3,
 	}
@@ -402,7 +379,6 @@ func (core *buildServiceFakeCoreAdapter) nextAnswer(nodeID string) buildServiceC
 		structuredOutput: buildServiceValidAnswer(core.t, nodeID, core.kindsByNode[nodeID]),
 		stopReason:       coreadapters.StopReasonCompleted,
 		costUSD:          core.defaultCosts[nodeID],
-		costSource:       core.costSource,
 	}
 }
 
@@ -530,7 +506,6 @@ func (fixture *buildServiceFixture) run() (buildmodels.BuildResult, error) {
 		L1RunnerService:       fixture.l1Runner,
 		CoreAdapter:           fixture.coreAdapter,
 		EventSink:             fixture.eventSink,
-		EventRunID:            func() string { return "run-build-progress" },
 		ProjectFileStore:      fixture.projectStore,
 		DeploymentRepository:  deployrepositories.NewDeploymentRepository(fixture.deployStore),
 		ExportService:         fixture.exportService,
@@ -917,21 +892,6 @@ func TestBuildStopsOnCompileOrTestGenerationErrors(t *testing.T) {
 				t.Errorf("expected no gate and no completion, got %v", fixture.callLog.calls)
 			}
 		})
-	}
-}
-
-// 012 slice 8 review 2, R02: the warnings of the compile result go into the build result.
-func TestBuildResultCarriesTheWarningsOfTheCompile(t *testing.T) {
-	fixture := newBuildServiceFixture(t, buildServiceXPostingSpec())
-	fixture.compileService.warnings = []string{"nodes[1].on_fail: on_fail will be ignored"}
-
-	result, err := fixture.run()
-
-	if err != nil {
-		t.Fatalf("expected a passing build, got %v", err)
-	}
-	if !reflect.DeepEqual(result.Warnings, []string{"nodes[1].on_fail: on_fail will be ignored"}) {
-		t.Errorf("expected the warning in the build result, got %v", result.Warnings)
 	}
 }
 

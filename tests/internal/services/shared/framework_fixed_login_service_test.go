@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	shared "harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 
 	"harness_cli/internal/models/intakemodels"
@@ -16,7 +17,8 @@ import (
 
 // newLoginServiceWithConfig is the login service that also saves in .forge/config.json, on one store.
 func newLoginServiceWithConfig(fileStore *storage.MemoryFileStore) types.LoginService {
-	return newLoginServiceOnStore(fileStore, testutil.AcceptingKeyChecker())
+	configService := newTestProjectConfigService(fileStore)
+	return shared.NewLoginServiceWithConfig(sharedrepositories.NewCredentialsRepository(fileStore), testutil.AcceptingKeyChecker(), configService, testutil.DiscardLogger())
 }
 
 // T2 (S01-027, 028): the first login saves the framework in config.json; no copy goes to credentials.json.
@@ -70,8 +72,8 @@ func TestLaterLoginKeepsTheFrameworkAndStillSavesKeyAndModel(t *testing.T) {
 	}
 }
 
-// T4 (S01-127): a project whose only copy is in credentials.json uses it, and reading never writes config.json (F01).
-func TestFixedFrameworkFallsBackToTheOldCredentialsCopyWithoutWritingTheConfig(t *testing.T) {
+// T4 (S01-127): a project whose only copy is in credentials.json fills the blank framework once from it.
+func TestFixedFrameworkFallsBackToTheOldCredentialsCopyOnce(t *testing.T) {
 	fileStore := storage.NewMemoryFileStore()
 	oldCredentials := `{"schema_version":1,"openrouter_api_key":"` + testutil.TestOpenRouterAPIKey + `","framework":"langgraph"}`
 	if err := fileStore.WriteFile(sharedrepositories.CredentialsFileName, []byte(oldCredentials)); err != nil {
@@ -84,8 +86,8 @@ func TestFixedFrameworkFallsBackToTheOldCredentialsCopyWithoutWritingTheConfig(t
 	if !fixed || framework != "langgraph" {
 		t.Fatalf("framework = %q fixed = %v; want langgraph from the old copy", framework, fixed)
 	}
-	if exists, _ := fileStore.FileExists(sharedrepositories.ConfigFileName); exists {
-		t.Error("reading the framework wrote config.json")
+	if config := readConfigFile(t, fileStore); config.Framework != "langgraph" {
+		t.Errorf("config framework = %q, want the copy saved once", config.Framework)
 	}
 }
 

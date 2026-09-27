@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"harness_cli/internal/adapters/coreadapters"
@@ -40,20 +38,12 @@ func (passThroughEventRedactor) RedactText(text string) string {
 }
 
 type eventLogService struct {
-	eventRepository     types.EventRepository
-	sessionRepository   types.SessionRepository
-	buildCostRecorder   types.BuildCostRecorder
-	redactor            types.EventRedactor
-	eventTextRepository types.EventTextRepository
-	logger              *slog.Logger
-	currentTime         func() time.Time
-
-	// emitMutex lets one Emit or AppendEvent run at a time, because research workers emit in parallel (ADR 0005). It guards the
-	// three fields below, the order of the lines in the file, and the session and cost records.
-	emitMutex    sync.Mutex
-	lastSequence int64                // the seq of the event this process wrote last
-	currentPhase string               // the phase that is open now, "" between phases
-	runStartedAt map[string]time.Time // run id to the time of the run's first event
+	eventRepository   types.EventRepository
+	sessionRepository types.SessionRepository
+	buildCostRecorder types.BuildCostRecorder
+	redactor          types.EventRedactor
+	logger            *slog.Logger
+	currentTime       func() time.Time
 }
 
 // NewEventLogService builds the service. Every dependency is passed in, so tests can use memory stores and a fixed clock.
@@ -62,24 +52,21 @@ func NewEventLogService(
 	sessionRepository types.SessionRepository,
 	buildCostRecorder types.BuildCostRecorder,
 	redactor types.EventRedactor,
-	eventTextRepository types.EventTextRepository,
 	logger *slog.Logger,
 	currentTime func() time.Time,
 ) types.EventLogService {
 	return &eventLogService{
-		eventRepository:     eventRepository,
-		sessionRepository:   sessionRepository,
-		buildCostRecorder:   buildCostRecorder,
-		redactor:            redactor,
-		eventTextRepository: eventTextRepository,
-		logger:              logger,
-		currentTime:         currentTime,
-		runStartedAt:        map[string]time.Time{},
+		eventRepository:   eventRepository,
+		sessionRepository: sessionRepository,
+		buildCostRecorder: buildCostRecorder,
+		redactor:          redactor,
+		logger:            logger,
+		currentTime:       currentTime,
 	}
 }
 
 // Emit stores one event in events.jsonl. For a run_finished event it also saves the session
-// record and adds the run's new cost to the build cost, in that order. Many goroutines may call it at once.
+// record and adds the run's new cost to the build cost, in that order.
 func (service *eventLogService) Emit(event types.Event) error {
 	// 1. Check the event, and the run_finished payload, before anything is written.
 	if err := service.guardEventIsValid(event); err != nil {
@@ -90,214 +77,43 @@ func (service *eventLogService) Emit(event types.Event) error {
 		return err
 	}
 
-	// 2. From here on one event at a time, so the numbers rise in the order of the lines.
-	service.emitMutex.Lock()
-	defer service.emitMutex.Unlock()
-
-	// 3. Store it as one line. The log is the record of what happened, so it is written first.
-	saveError := service.storeEvent(event)
-
-	// 4. A Codex call has no cost, so its calls and tokens are counted, also when the line could not be written: the
-	//    call did happen, and no caller sends the event again.
-	if event.Type == eventadapters.EventTypeModelCall {
-		return firstError(saveError, service.recordCodexUsage(event))
-	}
-	if saveError != nil || event.Type != eventadapters.EventTypeRunFinished {
-		return saveError
-	}
-
-	// 5. A finished run has a session record and a cost.
-	return service.recordFinishedRun(event.RunID, finishedRun)
-}
-
-// firstError returns the first of two errors that is not nil. The event log has logged both.
-func firstError(first error, second error) error {
-	if first != nil {
-		return first
-	}
-	return second
-}
-
-// AppendEvent stores one event of a run that another program already recorded, such as an agent eval in its sandbox.
-// It gets a number like every event, but no session record and no build cost.
-func (service *eventLogService) AppendEvent(event types.Event) error {
-	if err := service.guardEventIsValid(event); err != nil {
-		return err
-	}
-	service.emitMutex.Lock()
-	defer service.emitMutex.Unlock()
-	return service.storeEvent(event)
-}
-
-// storeEvent adds the version, the times, the phase and the number, redacts and caps the data, and appends the line.
-// The caller holds emitMutex.
-func (service *eventLogService) storeEvent(event types.Event) error {
-	event.Seq = service.nextSequence()
-	event.Phase = service.phaseOfEvent(event)
-	event.Data = service.prepareEventData(event)
-	event.SchemaVersion = eventadapters.CurrentEventSchemaVersion
+	// 2. Prepare what is stored: redacted, capped data, the time and the schema version.
+	event.Data = service.prepareEventData(event.Data)
 	if event.At.IsZero() {
 		event.At = service.currentTime()
 	}
-	event.ElapsedMS = service.elapsedSinceRunStart(event)
+	event.SchemaVersion = eventadapters.CurrentEventSchemaVersion
 
+	// 3. Append the event as one line. The log is the record of what happened, so it is written first.
 	if err := service.eventRepository.AppendEvent(event); err != nil {
 		service.logger.Error("appending an event failed", "run_id", event.RunID, "type", event.Type, "error", err)
 		return sharederrors.NewErrSavingEvent(err)
 	}
-	service.lastSequence = event.Seq
-	return nil
-}
 
-// nextSequence returns the number of the next event. The log is asked every time, because another Forge process may
-// have written to it. When it did, it may also have started or ended a phase, so the open phase is read again. When the
-// log cannot be read, the numbers and the phase go on from the last event of this process.
-func (service *eventLogService) nextSequence() int64 {
-	savedSequence, err := service.eventRepository.FindLastSequence()
-	if err != nil {
-		service.logger.Warn("could not read the number of the last event", "error", err)
-		return service.lastSequence + 1
-	}
-	if savedSequence != service.lastSequence {
-		service.currentPhase = lastOpenPhase(service.FindOpenPhases())
-	}
-	return max(savedSequence, service.lastSequence) + 1
-}
-
-// FindOpenPhases returns the phases that started and did not end, in the order they started.
-func (service *eventLogService) FindOpenPhases() []types.OpenPhase {
-	events, skippedLines, err := service.eventRepository.ListReadableEvents()
-	if err != nil {
-		service.logger.Warn("could not read the open phases from the event log", "error", err)
-		return []types.OpenPhase{}
-	}
-	if skippedLines > 0 {
-		// Info, because a broken line stays in the log and this runs at every start and end of a phase.
-		service.logger.Info("the event log has lines that cannot be read", "skipped_lines", skippedLines)
-	}
-	return openPhasesOf(events)
-}
-
-// openPhasesOf returns the phases that have a phase_started without a later phase_finished. A phase that started twice
-// counts from its first start.
-func openPhasesOf(events []types.Event) []types.OpenPhase {
-	openPhases := []types.OpenPhase{}
-	for _, event := range events {
-		isSamePhase := func(openPhase types.OpenPhase) bool { return openPhase.Phase == event.Phase }
-		switch event.Type {
-		case eventadapters.EventTypePhaseStarted:
-			if !slices.ContainsFunc(openPhases, isSamePhase) {
-				openPhases = append(openPhases, types.OpenPhase{Phase: event.Phase, StartedAt: event.At})
-			}
-		case eventadapters.EventTypePhaseFinished:
-			openPhases = slices.DeleteFunc(openPhases, isSamePhase)
-		}
-	}
-	return openPhases
-}
-
-// lastOpenPhase returns the name of the phase that started last, or "" when none is open.
-func lastOpenPhase(openPhases []types.OpenPhase) string {
-	if len(openPhases) == 0 {
-		return ""
-	}
-	return openPhases[len(openPhases)-1].Phase
-}
-
-// phaseOfEvent returns the phase an event belongs to. A phase_started or phase_finished event also changes which
-// phase is running for the events after it.
-func (service *eventLogService) phaseOfEvent(event types.Event) string {
-	isStart := event.Type == eventadapters.EventTypePhaseStarted
-	isEnd := event.Type == eventadapters.EventTypePhaseFinished
-	if !isStart && !isEnd {
-		return service.currentPhase
-	}
-	var phaseData types.PhaseStartedData // both events name their phase in the same field
-	if err := json.Unmarshal(event.Data, &phaseData); err != nil {
-		service.logger.Warn("a phase event does not name its phase", "type", event.Type, "error", err)
-		return service.currentPhase
-	}
-	service.currentPhase = phaseData.Phase
-	if isEnd {
-		service.currentPhase = ""
-	}
-	return phaseData.Phase
-}
-
-// elapsedSinceRunStart returns the milliseconds since the first event of the event's run; the first event gets 0.
-func (service *eventLogService) elapsedSinceRunStart(event types.Event) int64 {
-	startedAt, hasStarted := service.runStartedAt[event.RunID]
-	if !hasStarted {
-		service.runStartedAt[event.RunID] = event.At
-		return 0
-	}
-	// Two workers can hand in their events in another order than they stamped them, so never go below 0.
-	return max(0, event.At.Sub(startedAt).Milliseconds())
-}
-
-// recordCodexUsage adds a Codex call to the project. Any other model call was already counted by its run_finished event.
-func (service *eventLogService) recordCodexUsage(event types.Event) error {
-	var modelCall types.ModelCallData
-	if err := json.Unmarshal(event.Data, &modelCall); err != nil || modelCall.Provider != eventadapters.ModelProviderCodex {
-		return nil //nolint:nilerr // data the redactor replaced by a marker names no provider, so there is nothing to count
-	}
-	tokens := modelCall.InputTokens + modelCall.OutputTokens
-	if err := service.buildCostRecorder.AddCodexUsage(tokens); err != nil {
-		service.logger.Error("counting a Codex call failed", "tokens", tokens, "error", err)
-		return sharederrors.NewErrRecordingBuildCost(err)
-	}
-	return nil
-}
-
-// recordFinishedRun saves the session record of a finished run and adds the run's new cost to the build cost.
-func (service *eventLogService) recordFinishedRun(runID string, finishedRun types.RunFinishedData) error {
-	if finishedRun.Usage.OverBudgetTokens > 0 {
-		service.logger.Warn("a finished run used more tokens than its budget", "run_id", runID, "over_budget_tokens", finishedRun.Usage.OverBudgetTokens)
+	// 4. Only a finished run has a session record and a cost.
+	if event.Type != eventadapters.EventTypeRunFinished {
+		return nil
 	}
 
-	// 1. Load the session's own record and the record of the session it resumed (if any).
+	// 5. Load the session's own record and the record of the session it resumed (if any).
 	ownRecord, resumedRecord, err := service.findFinishedRunRecords(finishedRun)
 	if err != nil {
 		return err
 	}
 
-	// 2. Work out the new cost before the record is overwritten, then save the record.
-	costIncrement := computeCostIncrement(finishedRun.Usage, resumedRecord)
-	sessionRecord := service.updatedSessionRecord(ownRecord, resumedRecord, runID, finishedRun)
+	// 6. Work out the new cost before the record is overwritten, then save the record.
+	costIncrement := computeCostIncrement(finishedRun.Usage.CostUSD, resumedRecord)
+	sessionRecord := service.updatedSessionRecord(ownRecord, event.RunID, finishedRun)
 	if err := service.sessionRepository.SaveSession(sessionRecord); err != nil {
 		service.logger.Error("saving a session record failed", "session_id", finishedRun.SessionID, "error", err)
 		return sharederrors.NewErrSavingSession(finishedRun.SessionID, err)
 	}
 
-	// 3. Add the run's new cost to the build cost (an estimate, never billing data), or its tokens when it has no price.
-	if finishedRun.Usage.CostSource == types.CostSourceUnknown {
-		if err := service.addUnknownCostTokens(UnknownCostTokensOf(finishedRun.Usage)); err != nil {
-			return err
-		}
-	} else if err := service.addBuildCost(costIncrement, CostQualityOf(finishedRun.Usage).CostIsEstimate); err != nil {
-		return err
-	}
-	// 4. Record how much of the run was working time and how much waited for the user.
-	service.logRunTimeSplit(runID)
-	return nil
+	// 7. Add the run's new cost to the build cost (an estimate, never billing data).
+	return service.addBuildCost(costIncrement)
 }
 
-// logRunTimeSplit reads the run's events and logs its working and waiting milliseconds separately.
-func (service *eventLogService) logRunTimeSplit(runID string) {
-	events, skippedLines, err := service.eventRepository.ListReadableEvents()
-	if err != nil {
-		service.logger.Warn("could not read the event log for the run time", "run_id", runID, "error", err)
-		return
-	}
-	if skippedLines > 0 {
-		service.logger.Info("the event log has lines that cannot be read", "skipped_lines", skippedLines)
-	}
-	split := SplitRunTime(events, runID)
-	service.logger.Info("run time split", "run_id", runID, "working_ms", split.WorkingMS, "waiting_ms", split.WaitingMS)
-}
-
-// ListEvents returns the events of one run in file order; a blank runID returns every event. It is strict: one line that
-// cannot be read is an error that names the line.
+// ListEvents returns the events of one run in file order; a blank runID returns every event.
 func (service *eventLogService) ListEvents(runID string) ([]types.Event, error) {
 	allEvents, err := service.eventRepository.ListEvents()
 	if err != nil {
@@ -334,37 +150,20 @@ func (service *eventLogService) FindSession(sessionID string) (*types.SessionRec
 	return record, nil
 }
 
-// prepareEventData returns the data to store: {} for no data, then the data without secrets, or a marker when it is
-// larger than maxEventDataBytes. A long text event saves its full text once before the event is capped.
-func (service *eventLogService) prepareEventData(event types.Event) json.RawMessage {
-	if len(event.Data) == 0 {
+// prepareEventData returns the data to store: {} for no data, then the redacted data, or a
+// marker when redaction broke the JSON or the data is larger than maxEventDataBytes.
+func (service *eventLogService) prepareEventData(data json.RawMessage) json.RawMessage {
+	if len(data) == 0 {
 		return json.RawMessage(emptyEventData)
 	}
-	if preparedData, isLongText := service.prepareLongTextData(event); isLongText {
-		return capEventData(redactedEventData(service.redactor, types.Event{Type: event.Type, Data: preparedData}))
-	}
-	return capEventData(redactedEventData(service.redactor, event))
-}
 
-// capEventData replaces data that is larger than maxEventDataBytes by a marker.
-func capEventData(data json.RawMessage) json.RawMessage {
-	if len(data) > maxEventDataBytes {
-		return json.RawMessage(fmt.Sprintf(truncatedEventDataFormat, len(data)))
-	}
-	return data
-}
-
-// redactedEventData removes the secrets from the data of an event and then shortens a long text in it. In the other
-// order half a secret could stay, because a half one is not recognized any more. Data that is no JSON object after that
-// is replaced by a marker: the raw text may still hold the secret.
-func redactedEventData(redactor types.EventRedactor, event types.Event) json.RawMessage {
-	withoutText := eventTextForRedaction(redactor, event)
-	redactedData := []byte(redactor.RedactText(string(withoutText)))
+	redactedData := []byte(service.redactor.RedactText(string(data)))
 	if !eventadapters.IsJSONObject(redactedData) {
+		// Never store the raw text: it may still hold the secret the redactor tried to remove.
 		return json.RawMessage(redactionFailedEventData)
 	}
-	if event.Type == eventadapters.EventTypeRepair {
-		return eventadapters.ShortenRepairCause(redactedData)
+	if len(redactedData) > maxEventDataBytes {
+		return json.RawMessage(fmt.Sprintf(truncatedEventDataFormat, len(redactedData)))
 	}
 	return redactedData
 }
@@ -405,16 +204,11 @@ func (service *eventLogService) findSessionRecordIfSaved(sessionID string) (*typ
 	return record, nil
 }
 
-// computeCostIncrement returns the cost this run added. A usage with a cost source was priced by Forge and holds the
-// cost of this run alone. A usage without one holds the Agent SDK's own figure: when the run resumed a session with a
+// computeCostIncrement returns the cost this run added. When the run resumed a session with a
 // record, a report at least as large as that session's last report is a running total, so only
 // the difference is new; a smaller report started again from zero and is new as a whole.
-func computeCostIncrement(usage types.Usage, resumedRecord *types.SessionRecord) float64 {
-	if usage.CostSource == types.CostSourceUnknown {
-		return 0
-	}
-	reportedCostUSD := usage.CostUSD
-	if usage.CostSource != "" || resumedRecord == nil {
+func computeCostIncrement(reportedCostUSD float64, resumedRecord *types.SessionRecord) float64 {
+	if resumedRecord == nil {
 		return reportedCostUSD
 	}
 	previousCostUSD := resumedRecord.LastReportedCostUSD
@@ -426,7 +220,7 @@ func computeCostIncrement(usage types.Usage, resumedRecord *types.SessionRecord)
 
 // updatedSessionRecord returns the record to save for the finished run: a new record, or the
 // existing one with one more run.
-func (service *eventLogService) updatedSessionRecord(existingRecord *types.SessionRecord, resumedRecord *types.SessionRecord, runID string, finishedRun types.RunFinishedData) *types.SessionRecord {
+func (service *eventLogService) updatedSessionRecord(existingRecord *types.SessionRecord, runID string, finishedRun types.RunFinishedData) *types.SessionRecord {
 	now := service.currentTime()
 	record := &types.SessionRecord{
 		SchemaVersion: coreadapters.CurrentSessionRecordSchemaVersion,
@@ -445,74 +239,17 @@ func (service *eventLogService) updatedSessionRecord(existingRecord *types.Sessi
 	record.StopReason = finishedRun.StopReason
 	record.Usage = finishedRun.Usage
 	record.LastReportedCostUSD = finishedRun.Usage.CostUSD
-	record.SessionModels, record.SessionCostUSD = sessionTotalsAfterRun(finishedRun.Usage, resumedRecord)
-	record.SessionCostSource = finishedRun.Usage.SessionCostSource
 	record.UpdatedAt = now
 	return record
 }
 
-// sessionTotalsAfterRun returns the session's token totals and cost to save. A run that was stopped early reported no
-// totals, but the Agent SDK does count its tokens in the session, so they are added to the totals saved before.
-// Otherwise the next run of the session would count them again.
-func sessionTotalsAfterRun(usage types.Usage, resumedRecord *types.SessionRecord) ([]types.SessionModelUsage, float64) {
-	if len(usage.SessionModels) > 0 || usage.CostSource == "" {
-		return usage.SessionModels, usage.SessionCostUSD
-	}
-	sessionCostUSD := usage.SessionCostUSD
-	if usage.CostSource == types.CostSourceUnknown && resumedRecord != nil {
-		sessionCostUSD = resumedRecord.SessionCostUSD
-	}
-	if UsageTokens(usage) == 0 {
-		return savedModelsOf(resumedRecord), sessionCostUSD
-	}
-	return addTokens(savedModelsOf(resumedRecord), countedModelOf(usage)), sessionCostUSD
-}
-
-// sumTokens returns the model with the tokens and searches of the addition.
-func sumTokens(model types.SessionModelUsage, addition types.SessionModelUsage) types.SessionModelUsage {
-	model.InputTokens += addition.InputTokens
-	model.OutputTokens += addition.OutputTokens
-	model.ThinkingTokens += addition.ThinkingTokens
-	model.CacheReadTokens += addition.CacheReadTokens
-	model.CacheWriteTokens += addition.CacheWriteTokens
-	model.WebSearchRequests += addition.WebSearchRequests
-	return model
-}
-
-// addTokens returns the totals with the tokens of one model added to them.
-func addTokens(totals []types.SessionModelUsage, addition types.SessionModelUsage) []types.SessionModelUsage {
-	newTotals := []types.SessionModelUsage{}
-	wasAdded := false
-	for _, total := range totals {
-		if isSameModel(total.Model, addition.Model) && !wasAdded {
-			total = sumTokens(total, addition)
-			wasAdded = true
-		}
-		newTotals = append(newTotals, total)
-	}
-	if !wasAdded {
-		newTotals = append(newTotals, addition)
-	}
-	return newTotals
-}
-
 // addBuildCost adds a cost to the build cost. A cost of 0 does not call the recorder.
-func (service *eventLogService) addBuildCost(costUSD float64, isEstimate bool) error {
+func (service *eventLogService) addBuildCost(costUSD float64) error {
 	if costUSD == 0 {
 		return nil
 	}
-	if err := service.buildCostRecorder.AddBuildCost(costUSD, isEstimate); err != nil {
+	if err := service.buildCostRecorder.AddBuildCost(costUSD); err != nil {
 		service.logger.Error("adding the run cost to the build cost failed", "cost_usd", costUSD, "error", err)
-		return sharederrors.NewErrRecordingBuildCost(err)
-	}
-	return nil
-}
-
-// addUnknownCostTokens adds the tokens of a run with an unknown cost to the project. A count of 0 is recorded too:
-// the run may have cost money before its first token was counted.
-func (service *eventLogService) addUnknownCostTokens(tokens int) error {
-	if err := service.buildCostRecorder.AddUnknownCostTokens(tokens); err != nil {
-		service.logger.Error("adding the tokens without a price failed", "tokens", tokens, "error", err)
 		return sharederrors.NewErrRecordingBuildCost(err)
 	}
 	return nil

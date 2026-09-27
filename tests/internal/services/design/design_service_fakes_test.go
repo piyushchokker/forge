@@ -115,7 +115,6 @@ type designCoreReply struct {
 	stopReason       string // "" means completed
 	sessionID        string // "" means the resumed session (or sess-1 for the base run)
 	costUSD          float64
-	costSource       string // "" means a usage without a source, as before
 	err              error
 	cancel           context.CancelFunc // when set, cancel and return the context's error
 }
@@ -241,7 +240,7 @@ func designRunResult(request types.AgentRunRequest, reply designCoreReply) types
 		SessionID:  sessionID,
 		StopReason: stopReason,
 		NumTurns:   3,
-		Usage:      types.Usage{Model: "claude-opus-5-5", CostUSD: reply.costUSD, CostSource: reply.costSource},
+		Usage:      types.Usage{Model: "claude-opus-5-5", CostUSD: reply.costUSD},
 	}
 	if reply.structuredOutput != "" {
 		result.StructuredOutputJSON = json.RawMessage(reply.structuredOutput)
@@ -341,27 +340,8 @@ func (phase *designFakePhaseService) BlockPhase(projectPhase sharedmodels.Projec
 }
 
 // AddBuildCost is accepted and ignored.
-func (phase *designFakePhaseService) AddBuildCost(costUSD float64, isEstimate bool) error {
+func (phase *designFakePhaseService) AddBuildCost(costUSD float64) error {
 	return nil
-}
-
-// AddUnknownCostTokens is the same for tokens without a known price.
-func (phase *designFakePhaseService) AddUnknownCostTokens(tokens int) error {
-	return nil
-}
-
-// AddCodexUsage is the same for one Codex call.
-func (phase *designFakePhaseService) AddCodexUsage(tokens int) error {
-	return nil
-}
-
-// ContinuePhase changes nothing, like the real one.
-func (*designFakePhaseService) ContinuePhase(sharedmodels.ProjectPhase) error { return nil }
-
-// CancelPhase records the call and then stops the phase like BlockPhase.
-func (phase *designFakePhaseService) CancelPhase(phaseToCancel sharedmodels.ProjectPhase, reason string) error {
-	phase.record("CancelPhase " + string(phaseToCancel))
-	return phase.BlockPhase(phaseToCancel, reason)
 }
 
 // AppendAudit records the entry unless it is scripted to fail.
@@ -517,11 +497,6 @@ type designFakeCostService struct {
 
 func newDesignFakeCostService() *designFakeCostService {
 	return &designFakeCostService{errorsBySpecID: map[string]error{}}
-}
-
-// FindModelPrice knows no price: the design tests price nothing.
-func (service *designFakeCostService) FindModelPrice(string) (types.ModelListPrice, bool) {
-	return types.ModelListPrice{}, false
 }
 
 func (service *designFakeCostService) PriceUsage(usage types.Usage) (float64, error) {
@@ -732,9 +707,6 @@ func (harness *designTestHarness) newService() types.DesignService {
 	specService := design.NewSpecService(specRepository, testutil.DiscardLogger())
 	harness.reviewService.specService = specService
 	logger := slog.New(slog.NewJSONHandler(harness.logBuffer, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	if harness.frameworkChangeService == nil {
-		harness.frameworkChangeService = &testutil.FakeFrameworkChangeService{}
-	}
 	return design.NewDesignService(types.DesignServiceDependencies{
 		PhaseService:           harness.phaseService,
 		IntentService:          intake.NewIntentService(intakerepositories.NewIntentRepository(harness.fileStore), testutil.DiscardLogger()),

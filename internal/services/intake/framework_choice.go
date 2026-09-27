@@ -39,19 +39,14 @@ func FrameworkOf(intent *intakemodels.IntentContract) (string, error) {
 	if intent == nil {
 		return "", sharederrors.NewErrUnknownFramework("", KnownFrameworks())
 	}
-	return knownFramework(rawFrameworkOf(intent))
-}
-
-// rawFrameworkOf is the name FrameworkOf checks: the target, else the slot answer, else typescript.
-func rawFrameworkOf(intent *intakemodels.IntentContract) string {
 	if intent.Target != nil {
-		return intent.Target.Framework
+		return knownFramework(intent.Target.Framework)
 	}
 	assumption, found := FindAssumption(intent, intakemodels.FrameworkSlot)
 	if !found || IsBlank(assumption.Value) {
-		return intakemodels.FrameworkTypeScript
+		return intakemodels.FrameworkTypeScript, nil
 	}
-	return assumption.Value
+	return knownFramework(assumption.Value)
 }
 
 // knownFramework returns the name lower-cased and trimmed, or an error that lists the names Forge can build.
@@ -63,8 +58,8 @@ func knownFramework(name string) (string, error) {
 	return framework, nil
 }
 
-// SetFramework writes the framework into the contract: the target, and the slot answer the interview shows.
-func SetFramework(intent *intakemodels.IntentContract, framework string) {
+// setFramework writes the framework into the contract: the target, and the slot answer the interview shows.
+func setFramework(intent *intakemodels.IntentContract, framework string) {
 	hosting := sharedmodels.HostingThisComputer
 	if framework == intakemodels.FrameworkN8n {
 		hosting = sharedmodels.HostingN8nSelfHosted

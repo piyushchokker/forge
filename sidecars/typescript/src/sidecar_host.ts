@@ -16,8 +16,6 @@ import type { AgentSdkLoad } from "./sdk_loader.ts";
 import { runAgent, upstreamSdkMessage } from "./agent_runner.ts";
 import type { RunOutcome } from "./agent_runner.ts";
 import { toAgentRunResult } from "./result_mapper.ts";
-import { UsageTracker } from "./usage_tracker.ts";
-import type { PolicyPlaces } from "./telemetry_settings.ts";
 import { gateTimeoutMilliseconds } from "./tool_gate.ts";
 
 // agentCapabilities are the methods this host announces when the SDK loaded.
@@ -30,7 +28,7 @@ const protocolMethods = ["agent.run", "agent.fork", "agent.abort", "text.extract
 // defaultShutdownWaitMilliseconds is how long shutdown and stdin end wait for aborted runs to answer (D19).
 export const defaultShutdownWaitMilliseconds = 1000;
 
-// HostDependencies are what the host needs; the two wait times and policyPlaces are for tests.
+// HostDependencies are what the host needs; the two wait times are for tests.
 export type HostDependencies = {
   sdkLoad: AgentSdkLoad;
   clock: () => Date;
@@ -40,11 +38,10 @@ export type HostDependencies = {
   stopReading: () => void;
   gateTimeoutMilliseconds?: number;
   shutdownWaitMilliseconds?: number;
-  policyPlaces?: PolicyPlaces;
 };
 
 // RunningRun is one agent.run that has not been answered yet.
-type RunningRun = { abortController: AbortController; usageTracker: UsageTracker; model: string; answered: Promise<void> };
+type RunningRun = { abortController: AbortController; answered: Promise<void> };
 
 // PendingForgeRequest is a host-to-Forge request (a gate ask) still waiting for its answer. It is forgotten when
 // Forge answers, when the gate stops waiting (forgetTimer) or when its run finishes; a later answer is dropped (R28).
@@ -196,11 +193,10 @@ export class SidecarHost {
       this.sendError(id, invalidParamsError("run_id", "is already running"));
       return;
     }
-    const usageTracker = new UsageTracker(validation.params.token_budget);
-    const runningRun: RunningRun = { abortController: new AbortController(), usageTracker, model: validation.params.model, answered: Promise.resolve() };
+    const runningRun: RunningRun = { abortController: new AbortController(), answered: Promise.resolve() };
     this.runs.set(runId, runningRun);
     this.logger.debug("run started", { id, run_id: runId });
-    runningRun.answered = this.runAndAnswer(id, validation.params, runningRun);
+    runningRun.answered = this.runAndAnswer(id, validation.params, runningRun.abortController);
   }
 
   // refuseRunWhileShuttingDown answers -32002 "run aborted" with the empty result of a run that shutdown aborted
@@ -212,7 +208,7 @@ export class SidecarHost {
   }
 
   // runAndAnswer runs the agent, writes its answer, and only then forgets the run.
-  private async runAndAnswer(id: RequestId, request: AgentRunParams, runningRun: RunningRun): Promise<void> {
+  private async runAndAnswer(id: RequestId, request: AgentRunParams, abortController: AbortController): Promise<void> {
     let outcome: RunOutcome | null = null;
     try {
       outcome = await runAgent(request, {
@@ -221,10 +217,8 @@ export class SidecarHost {
         logger: this.logger,
         askForge: (method: string, gateParams: object) => this.askForge(method, gateParams, request.run_id),
         emit: (event: ForgeEvent) => this.sendEvent(event),
-        abortController: runningRun.abortController,
-        usageTracker: runningRun.usageTracker,
+        abortController,
         gateTimeoutMilliseconds: this.gateTimeout(),
-        policyPlaces: this.dependencies.policyPlaces,
       });
     } catch (error) {
       this.logger.error("run failed", { id, run_id: request.run_id, error: errorName(error) });
@@ -248,8 +242,7 @@ export class SidecarHost {
   }
 
   // abortRun answers agent.abort: {aborted:true} for a running run, {aborted:false} for an unknown, finished or
-  // already aborting one (R20). The run itself answers -32002 later, after this answer. Forge may have stopped waiting
-  // for that answer, so this one already has the usage counted so far.
+  // already aborting one (R20). The run itself answers -32002 later, after this answer.
   private abortRun(id: RequestId, params: Record<string, unknown>): void {
     const validation = validateAbortParams(params);
     if (validation.error !== null) {
@@ -262,8 +255,7 @@ export class SidecarHost {
       return;
     }
     runningRun.abortController.abort(abortReasonAborted);
-    const { usageTracker, model } = runningRun;
-    this.sendAnswer(id, resultFrame(id, usageTracker.hasCalls() ? { aborted: true, usage: usageTracker.usage(model) } : { aborted: true }));
+    this.sendAnswer(id, resultFrame(id, { aborted: true }));
   }
 
   // forkSession answers agent.fork through the SDK; an SDK failure is -32003 (R21).

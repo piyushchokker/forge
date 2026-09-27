@@ -48,8 +48,6 @@ type SimulationDependencies struct {
 	SimulationRepository SimulationRepository
 	NodeRunner           NodeRunner
 	SecretEnvFileService SecretEnvFileService // feature 006; the harness gets the filled .env values; nil skips
-	EventSink            EventSink            // S07 EventLogService; progress events (feature 012)
-	EventRunID           func() string        // run id of progress events; nil skips them
 }
 
 // LedgerRule is one recognised clause of a ledger assertion.
@@ -64,8 +62,6 @@ type LedgerRule struct {
 type SimulationWindow struct {
 	Start, End time.Time
 	Location   *time.Location
-	// MovedToNextRun is true when the default window held no planned run, so it starts just before the next one (D58).
-	MovedToNextRun bool
 }
 
 // LedgerRuleOutcome is the result of all rules of one assertion over its entries.

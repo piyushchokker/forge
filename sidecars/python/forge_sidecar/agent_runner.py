@@ -1,8 +1,7 @@
 """One agent.run from prompt to answer: stream events, ask the gate, build the result (R12–R16, R19)."""
 
 import asyncio
-import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from forge_sidecar.event_mapper import build_forge_event, to_forge_events
 from forge_sidecar.host_services import ABORT_REASON_BUDGET, ABORT_REASON_SHUTDOWN, HostServices, RunHandle
@@ -21,7 +20,6 @@ from forge_sidecar.result_mapper import (
     RunState,
     to_agent_run_result,
 )
-from forge_sidecar.telemetry_receiver import start_telemetry_receiver
 from forge_sidecar.tool_gate import ToolGate
 from forge_sidecar.usage_tracker import UsageTracker
 
@@ -48,17 +46,9 @@ class AgentRun:
         self.services = services
         self.handle = handle
         self.run_id = params["run_id"]
+        self.run_state = RunState(model=params["model"], resume_session_id=params.get("resume_session_id", ""))
         self.usage_tracker = UsageTracker(params.get("token_budget"))
-        self.run_state = RunState(
-            model=params["model"], resume_session_id=params.get("resume_session_id", ""), usage_tracker=self.usage_tracker
-        )
-        # agent.abort answers with the tokens counted so far.
-        handle.usage_so_far = self.usage_so_far
         self.result_message: dict | None = None
-
-    def usage_so_far(self) -> dict | None:
-        """The usage counted so far, or None before the first call to the model."""
-        return self.usage_tracker.usage(self.params["model"]) if self.usage_tracker.has_calls() else None
 
     async def send_event(self, event_type: str, data: dict) -> None:
         """Sends one agent.event notification for this run."""
@@ -76,12 +66,7 @@ async def run_agent(params: AgentRunParams, services: HostServices, handle: RunH
     gate = ToolGate(services, run.run_id, params["phase"], params["profile_name"], run.send_event)
     handle.deny_pending_gate_asks = gate.deny_pending
     options = to_query_options(params, gate, services.logger)
-    # 2. Listen for the calls the SDK makes on its own, so Forge can ask what they cost.
-    telemetry_receiver = start_telemetry_receiver(os.environ, services.policy_places)
-    if telemetry_receiver is not None:
-        options = replace(options, environment=telemetry_receiver.environment)
-        run.usage_tracker.telemetry_receiver = telemetry_receiver
-    # 3. Talk to the SDK until it gives a result, the budget runs out, the run is aborted or the SDK fails.
+    # 2. Talk to the SDK until it gives a result, the budget runs out, the run is aborted or the SDK fails.
     sdk_failure: Exception | None = None
     try:
         async with services.agent_sdk.open_session(options) as session:
@@ -93,12 +78,9 @@ async def run_agent(params: AgentRunParams, services: HostServices, handle: RunH
             handle.abort_reason = ABORT_REASON_SHUTDOWN
     except Exception as error:
         sdk_failure = error
-    finally:
-        if telemetry_receiver is not None:
-            telemetry_receiver.close()
-    # 4. A raise after the result keeps the result; no result and no abort is an SDK failure.
+    # 3. A raise after the result keeps the result; no result and no abort is an SDK failure.
     sdk_failure = keep_result_over_late_failure(run, sdk_failure)
-    # 5. Build the result and say whether it is an answer or an error.
+    # 4. Build the result and say whether it is an answer or an error.
     run.run_state.abort_reason = handle.abort_reason
     result = to_agent_run_result(run.result_message, run.run_state)
     if sdk_failure is not None and result["stop_reason"] == STOP_REASON_ERROR:
@@ -116,7 +98,7 @@ async def read_response(run: AgentRun, session: object) -> None:
 
 
 async def handle_sdk_message(run: AgentRun, message: dict) -> bool:
-    """Handles one SDK message; returns True when the run must stop for its token budget."""
+    """Handles one SDK message; returns True when the run is now over its token budget."""
     message_type = message.get("type")
     if run.result_message is not None:
         run.services.logger.debug("ignored a %s message after the result", message_type)
@@ -127,11 +109,10 @@ async def handle_sdk_message(run: AgentRun, message: dict) -> bool:
     remember_init_message(run.run_state, message)
     for event in to_forge_events(message, run.run_id, run.services.clock):
         await run.send_built_event(event)
-    if message_type == "assistant":
-        run.usage_tracker.add_assistant_message(message)
-    if message_type == "stream_event":
-        run.usage_tracker.add_stream_event(message)
-    if not run.usage_tracker.must_stop():
+    if message_type != "assistant":
+        return False
+    run.usage_tracker.add_assistant_message(message)
+    if not run.usage_tracker.is_over_budget():
         return False
     run.handle.abort_reason = ABORT_REASON_BUDGET
     return True

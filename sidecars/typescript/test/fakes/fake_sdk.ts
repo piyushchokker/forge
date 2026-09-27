@@ -2,16 +2,13 @@
 // Each query() plays one script: it yields SDK messages, calls the gate hooks the host passed in,
 // throws, or waits for the abort signal. It imports nothing from src at run time, so it never needs the SDK.
 
-import { postTelemetry } from "./fake_telemetry.ts";
-
 // FakeSdkStep is one thing the fake SDK does during a query.
 export type FakeSdkStep =
   | { kind: "message"; message: Record<string, unknown> }
   | { kind: "tool"; toolName: string; input: unknown; toolUseId: string | undefined; via: "hook" | "canUseTool" }
   | { kind: "throw"; message: string }
   | { kind: "wait_for_abort" }
-  | { kind: "never_settle" }
-  | { kind: "telemetry"; body: string }; // the SDK's child process sends telemetry
+  | { kind: "never_settle" };
 
 // FakeToolOutcome records what the host's gate answered for one tool call.
 export type FakeToolOutcome = { toolUseId: string | undefined; toolName: string; allowed: boolean; reason: string };
@@ -88,9 +85,6 @@ export class FakeAgentSdk {
         this.waitingRuns += 1;
         await new Promise(() => {});
       }
-      if (step.kind === "telemetry") {
-        await postTelemetry(options.env as Record<string, string>, step.body);
-      }
     }
   }
 
@@ -165,24 +159,4 @@ export function errorResultMessage(sessionId: string, subtype: string): Record<s
     type: "result", subtype, is_error: true, session_id: sessionId, num_turns: 1, errors: [`fake ${subtype}`],
     total_cost_usd: 0.0002, usage: { input_tokens: 3, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
   };
-}
-
-// FakeModelCall is one finished call to the model: its tokens and, when the provider names it, its cost.
-export type FakeModelCall = { id: string; inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; costUsd?: number };
-
-// modelCallMessages builds the two stream events that carry the usage of one call, as OpenRouter sends them: the
-// first has no numbers yet, the last has the final ones.
-export function modelCallMessages(call: FakeModelCall): Record<string, unknown>[] {
-  const finalUsage: Record<string, unknown> = {
-    input_tokens: call.inputTokens, output_tokens: call.outputTokens,
-    cache_read_input_tokens: call.cacheReadTokens ?? null, cache_creation_input_tokens: call.cacheWriteTokens ?? null,
-  };
-  if (call.costUsd !== undefined) {
-    finalUsage.cost = call.costUsd;
-    finalUsage.is_byok = false;
-  }
-  return [
-    { type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { id: call.id, usage: { input_tokens: 0, output_tokens: 0 } } } },
-    { type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: finalUsage } },
-  ];
 }

@@ -56,7 +56,6 @@ func NewRootCommand(application *app.App) *cobra.Command {
 		EventObserver: application.EventObserver, Model: application.AgentModel,
 		ProjectDirectory: application.AbsoluteProjectDirectory,
 		MemoryService:    application.AgentMemoryService, ReflectOnExit: application.AgentReflectOnExit,
-		CurrentTime: application.CurrentTime,
 	})
 	return rootCommand
 }
@@ -78,7 +77,7 @@ func registerInternalCommands(rootCommand *cobra.Command, application *app.App) 
 	rootCommand.AddCommand(
 		sharedcommands.NewVersionCommand(),
 		sharedcommands.NewInitCommand(application.ProjectService),
-		sharedcommands.NewStatusCommandWithFramework(application.ProjectService, application.RunQueryService, application.FrameworkChangeService),
+		sharedcommands.NewStatusCommandWithRuns(application.ProjectService, application.RunQueryService),
 		intentCommand,
 		designcommands.NewSpecCommand(application.SpecService),
 		designcommands.NewLintCommand(application.SpecLintService),

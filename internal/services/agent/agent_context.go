@@ -201,10 +201,13 @@ func (service *AgentServiceImpl) requestSummary(ctx context.Context, session *ty
 			{Role: openrouteradapters.ChatRoleUser, Content: transcript},
 		},
 	}
-	response, err := service.callHelperModel(ctx, session, request, types.ModelRoleChatSummary)
+	response, err := service.dependencies.ChatClient.StreamChat(ctx, request, func(types.ChatDelta) {})
 	if err != nil {
 		return "", err
 	}
+	session.Usage.PromptTokens += response.Usage.PromptTokens
+	session.Usage.CompletionTokens += response.Usage.CompletionTokens
+	session.Usage.CostUSD += response.Usage.CostUSD
 	summary := strings.TrimSpace(response.Message.Content)
 	if summary == "" {
 		return "", errEmptySummary

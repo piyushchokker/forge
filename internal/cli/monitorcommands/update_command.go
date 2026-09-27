@@ -82,7 +82,7 @@ func NewUpdateCommand(updateService types.UpdateService) *cobra.Command {
 			}
 
 			// 2. Run the action; questions go to stderr so --json keeps stdout clean (R41).
-			prompter := sharedcommands.NewTerminalPrompter(command.Context(), command.InOrStdin(), command.ErrOrStderr())
+			prompter := sharedcommands.NewTerminalPrompter(command.InOrStdin(), command.ErrOrStderr())
 			result, err := runUpdateAction(command, updateService, action, arguments, options, prompter)
 
 			// 3. A rollback prints its result before the error; any other error prints nothing (R41).
@@ -182,8 +182,7 @@ func printUpdateResult(output io.Writer, action string, result monitordtos.Updat
 	return nil
 }
 
-// printUpdateCanarySummary prints the six lines after an update reached its canary, and one more when Forge corrected
-// schema names.
+// printUpdateCanarySummary prints the six lines after an update reached its canary.
 func printUpdateCanarySummary(output io.Writer, result monitordtos.UpdateResultDTO) {
 	fmt.Fprintf(output, updateCanaryHeadlineFormat, sharedcommands.StatusPrintableText(result.UpdateID), sharedcommands.StatusPrintableText(result.CandidateVersion), sharedcommands.StatusPrintableText(result.Bump),
 		result.GoodCanaryRuns, result.CanaryRunsRequired, sharedcommands.StatusPrintableText(result.LiveVersion))
@@ -194,12 +193,6 @@ func printUpdateCanarySummary(output io.Writer, result monitordtos.UpdateResultD
 		fmt.Fprint(output, updateNoShadowLine)
 	} else {
 		fmt.Fprintf(output, updateShadowLineFormat, result.Shadow.ExpectedDifferences, result.Shadow.UnexpectedDifferences)
-	}
-	if result.SchemaNote != "" {
-		fmt.Fprintln(output, sharedcommands.StatusPrintableText(result.SchemaNote))
-	}
-	for _, warning := range result.Warnings {
-		fmt.Fprintf(output, "Warning: %s\n", sharedcommands.StatusPrintableText(warning))
 	}
 	fmt.Fprint(output, updateNextLine)
 }

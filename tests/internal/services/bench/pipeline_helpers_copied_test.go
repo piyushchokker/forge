@@ -141,8 +141,6 @@ func (fixture *pipelineTestFixture) dependencies() types.PipelineDependencies {
 		Logger:               slog.New(slog.NewTextHandler(fixture.logOutput, nil)),
 		Clock:                testutil.FixedClock(),
 		RandomSource:         fixture.randomSource,
-		// A fake that agrees: the check service is never nil.
-		FrameworkChangeService: &testutil.FakeFrameworkChangeService{SignFramework: "typescript"},
 	}
 }
 
@@ -201,7 +199,7 @@ func (fixture *pipelineTestFixture) addCost(costUSD float64) {
 	if costUSD == 0 {
 		return
 	}
-	if err := fixture.realPhaseService.AddBuildCost(costUSD, false); err != nil {
+	if err := fixture.realPhaseService.AddBuildCost(costUSD); err != nil {
 		fixture.t.Fatalf("could not add the build cost: %v", err)
 	}
 }
@@ -342,29 +340,9 @@ func (service *pipelineRecordingPhaseService) BlockPhase(phase sharedmodels.Proj
 }
 
 // AddBuildCost records the call; the pipeline keeps no cost bookkeeping of its own (D07).
-func (service *pipelineRecordingPhaseService) AddBuildCost(costUSD float64, isEstimate bool) error {
+func (service *pipelineRecordingPhaseService) AddBuildCost(costUSD float64) error {
 	service.fixture.record("AddBuildCost")
-	return service.fixture.realPhaseService.AddBuildCost(costUSD, isEstimate)
-}
-
-// AddUnknownCostTokens is the same for tokens without a known price.
-func (service *pipelineRecordingPhaseService) AddUnknownCostTokens(tokens int) error {
-	service.fixture.record("AddUnknownCostTokens")
-	return service.fixture.realPhaseService.AddUnknownCostTokens(tokens)
-}
-
-// AddCodexUsage is the same for one Codex call.
-func (service *pipelineRecordingPhaseService) AddCodexUsage(tokens int) error {
-	service.fixture.record("AddCodexUsage")
-	return service.fixture.realPhaseService.AddCodexUsage(tokens)
-}
-
-// ContinuePhase changes nothing, like the real one.
-func (*pipelineRecordingPhaseService) ContinuePhase(sharedmodels.ProjectPhase) error { return nil }
-
-// CancelPhase is the same as BlockPhase: both stop the phase with a reason.
-func (service *pipelineRecordingPhaseService) CancelPhase(phase sharedmodels.ProjectPhase, reason string) error {
-	return service.BlockPhase(phase, reason)
+	return service.fixture.realPhaseService.AddBuildCost(costUSD)
 }
 
 // AppendAudit passes through to the real service.

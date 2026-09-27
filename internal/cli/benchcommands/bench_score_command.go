@@ -11,7 +11,6 @@ import (
 	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/dtos/benchdtos"
 	"harness_cli/internal/mappers/benchmappers"
-	"harness_cli/internal/mappers/sharedmappers"
 	"harness_cli/internal/models/benchmodels"
 	"harness_cli/internal/types"
 )
@@ -106,15 +105,13 @@ func formatScorecardTaskLine(taskDTO benchdtos.ScorecardTaskDTO, citationCheck s
 		"verified " + benchScoreYesNoText(taskDTO.Verified, "yes", "no"),
 		benchScoreOracleText(taskDTO),
 		"false pass " + benchScoreYesNoText(taskDTO.FalsePass, "YES", "no"),
-		sharedmappers.CostText(sharedmappers.CostParts{KnownUSD: taskDTO.CostUSD, UnknownTokens: taskDTO.UnknownCostTokens,
-			HasUnknown: taskDTO.HasUnknownCost, IsEstimate: taskDTO.CostIsEstimate}),
+		fmt.Sprintf("$%.2f", taskDTO.CostUSD),
 		benchScoreWallTimeText(taskDTO),
 	}
 	return taskDTO.TaskID + ": " + strings.Join(parts, " · ")
 }
 
 // benchScoreOracleText writes "oracle 2/2 pass", "oracle 1/2 fail (O2)" or "oracle n/a" for a task without checks.
-// When the simulation did not pass, the reason follows the failed check ids.
 func benchScoreOracleText(taskDTO benchdtos.ScorecardTaskDTO) string {
 	if taskDTO.OracleChecks.Denominator == 0 {
 		return "oracle " + benchScoreNotAvailableText
@@ -123,11 +120,7 @@ func benchScoreOracleText(taskDTO benchdtos.ScorecardTaskDTO) string {
 	if !taskDTO.OracleSuccess {
 		oracleText = "oracle " + benchScoreRatioText(taskDTO.OracleChecks) + " fail"
 		if len(taskDTO.OracleFailedCheckIDs) > 0 {
-			failedText := strings.Join(taskDTO.OracleFailedCheckIDs, ", ")
-			if taskDTO.OracleReason != "" {
-				failedText += ": " + taskDTO.OracleReason
-			}
-			oracleText += " (" + failedText + ")"
+			oracleText += " (" + strings.Join(taskDTO.OracleFailedCheckIDs, ", ") + ")"
 		}
 	}
 	return oracleText
@@ -178,22 +171,7 @@ func printScorecardHeadline(output io.Writer, headline benchdtos.ScorecardHeadli
 	fmt.Fprintf(output, "Verified rate: %s\n", formatHeadlineRateText(headline.VerifiedRate))
 	fmt.Fprintf(output, "Oracle success: %s\n", formatHeadlineRateText(headline.OracleSuccessRate))
 	fmt.Fprintf(output, "False-pass rate: %s\n", formatHeadlineRateText(headline.FalsePassRate))
-	printScorecardCost(output, headline)
+	fmt.Fprintf(output, "Cost: $%.2f total, $%.2f per task\n", headline.TotalCostUSD, headline.MeanCostUSD)
 	fmt.Fprintf(output, "Wall time: %.1f min mean, %.1f min max\n", headline.MeanWallMinutes, headline.MaxWallMinutes)
 	fmt.Fprintf(output, "Under %s (easy tasks): %s\n", benchScoreLatencyTargetText, formatHeadlineRateText(headline.LatencyTargetMetRate))
-}
-
-// printScorecardCost writes the cost line. With tokens of unknown price there is no mean cost per task, because the
-// total is not known. A cost recorded by an older Forge gets its own line.
-func printScorecardCost(output io.Writer, headline benchdtos.ScorecardHeadlineDTO) {
-	totalText := sharedmappers.CostText(sharedmappers.CostParts{KnownUSD: headline.TotalCostUSD, UnknownTokens: headline.UnknownCostTokens,
-		HasUnknown: headline.HasUnknownCost, IsEstimate: headline.CostIsEstimate})
-	meanText := sharedmappers.CostText(sharedmappers.CostParts{KnownUSD: headline.MeanCostUSD, IsEstimate: headline.CostIsEstimate})
-	if headline.HasUnknownCost || headline.UnknownCostTokens > 0 {
-		meanText = "unknown"
-	}
-	fmt.Fprintf(output, "Cost: %s total, %s per task\n", totalText, meanText)
-	if headline.LegacyCostUSD > 0 {
-		fmt.Fprintf(output, "Legacy cost: %s\n", sharedmappers.LegacyCostText(headline.LegacyCostUSD))
-	}
 }

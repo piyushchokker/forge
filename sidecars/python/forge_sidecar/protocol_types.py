@@ -37,42 +37,8 @@ class AgentRunParams(TypedDict):
     working_directory: NotRequired[str]
 
 
-class SessionModelUsage(TypedDict):
-    """What one model used in the whole session so far."""
-
-    model: str
-    input_tokens: int
-    output_tokens: int
-    thinking_tokens: int
-    cache_read_tokens: int
-    cache_write_tokens: int
-    web_search_requests: NotRequired[int]
-
-
-class ReportedCost(TypedDict):
-    """The cost the provider named in its answers during this run, and the tokens of those answers."""
-
-    model: str
-    input_tokens: int
-    output_tokens: int
-    cache_read_tokens: int
-    cache_write_tokens: int
-    cost_usd: float
-
-
-class HelperCall(TypedDict):
-    """One call the SDK made on its own, such as reading a web page. Forge asks OpenRouter what it cost."""
-
-    generation_id: str
-    model: str
-
-
 class RunUsage(TypedDict):
-    """Tokens and cost of one run.
-
-    session_models is left out when the SDK reports no per-model totals, reported_cost when the provider names no cost,
-    over_budget_tokens when the run stayed within its token budget.
-    """
+    """Tokens and cost of one run."""
 
     model: str
     input_tokens: int
@@ -80,11 +46,6 @@ class RunUsage(TypedDict):
     cache_read_tokens: int
     cache_write_tokens: int
     cost_usd: float
-    session_models: NotRequired[list[SessionModelUsage]]
-    reported_cost: NotRequired[ReportedCost]
-    helper_calls: NotRequired[list[HelperCall]]
-    has_unreadable_helper_calls: NotRequired[bool]
-    over_budget_tokens: NotRequired[int]
 
 
 class AgentRunResult(TypedDict):
@@ -95,7 +56,6 @@ class AgentRunResult(TypedDict):
     structured_output_json: NotRequired[object]
     usage: RunUsage
     stop_reason: str
-    num_turns: NotRequired[int]
 
 
 class ForgeEvent(TypedDict):

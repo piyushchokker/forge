@@ -398,21 +398,16 @@ func TestRunIntakeEmitsQuestionAndAnswerEvents(t *testing.T) {
 	if len(asked) == 0 {
 		t.Fatalf("expected questions to be asked")
 	}
-	// The two interviewer calls (propose questions, draft criteria) send one model_call each (S08-018, D94).
-	modelCalls, questionEvents := testutil.SplitModelCalls(t, harness.sink.Events)
-	if len(modelCalls) != 2 {
-		t.Fatalf("expected 2 model_call events, got %+v", modelCalls)
+	if len(harness.sink.Events) != 2*len(asked) {
+		t.Fatalf("expected %d events, got %d", 2*len(asked), len(harness.sink.Events))
 	}
-	if len(questionEvents) != 2*len(asked) {
-		t.Fatalf("expected %d events, got %d", 2*len(asked), len(questionEvents))
-	}
-	runID := questionEvents[0].RunID
+	runID := harness.sink.Events[0].RunID
 	if !regexp.MustCompile(intakeTestRunIDPattern).MatchString(runID) {
 		t.Errorf("expected a contract run id, got %q", runID)
 	}
 	for index, question := range asked {
-		questionEvent := questionEvents[2*index]
-		answerEvent := questionEvents[2*index+1]
+		questionEvent := harness.sink.Events[2*index]
+		answerEvent := harness.sink.Events[2*index+1]
 		if questionEvent.Type != eventadapters.EventTypeQuestion || answerEvent.Type != eventadapters.EventTypeAnswer {
 			t.Fatalf("event pair %d: expected question then answer, got %q %q", index, questionEvent.Type, answerEvent.Type)
 		}
@@ -521,7 +516,7 @@ func TestRunIntakeReturnsPrompterAndSinkErrorsUnchanged(t *testing.T) {
 
 	t.Run("event sink error", func(t *testing.T) {
 		harness := newTestIntakeService(t, intakeTestOptions{})
-		harness.sink.FailOnCall = 2 // the first question; call 1 is the model_call of the proposal
+		harness.sink.FailOnCall = 1
 
 		_, err := harness.runIntake(intakeTestRequest())
 

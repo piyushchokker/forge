@@ -68,7 +68,6 @@ func deployTestRandomBytes() []byte {
 type deployFakeDeployer struct {
 	name             string
 	installError     error
-	onInstall        func() // called during Install when set
 	uninstallError   error
 	installedEntries []types.SchedulerEntry
 	uninstalledIDs   []string
@@ -80,9 +79,6 @@ func (deployer *deployFakeDeployer) Name() string { return deployer.name }
 // Install records the entry and returns the canned error.
 func (deployer *deployFakeDeployer) Install(ctx context.Context, entry types.SchedulerEntry) error {
 	deployer.installedEntries = append(deployer.installedEntries, entry)
-	if deployer.onInstall != nil {
-		deployer.onInstall()
-	}
 	return deployer.installError
 }
 
@@ -529,9 +525,6 @@ func (fixture *deployServiceFixture) build() types.RestoringDeployService {
 		runStore = fixture.forgeStore
 	}
 	logger := slog.New(slog.NewJSONHandler(fixture.logOutput, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	if fixture.frameworkChangeService == nil {
-		fixture.frameworkChangeService = &testutil.FakeFrameworkChangeService{}
-	}
 	approvalService := deploy.NewApprovalService(deployrepositories.NewApprovalRepository(fixture.forgeStore), deployFakeSecretScanner{}, logger, fixture.clock.currentTime)
 	dependencies := types.DeployDependencies{
 		PhaseService:           fixture.phaseService,
@@ -764,6 +757,3 @@ func deployContains(values []string, wanted string) bool {
 	}
 	return false
 }
-
-// FrameworkSettledAtSigning is false: this fake has no contract.
-func (service *deployFakeLoginService) FrameworkSettledAtSigning() bool { return false }

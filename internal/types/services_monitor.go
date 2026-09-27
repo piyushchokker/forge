@@ -140,8 +140,6 @@ type MonitorDependencies struct {
 	RegressionFixtureRepository RegressionFixtureRepository // S55
 	JudgeAdapter                JudgeAdapter                // S07/S18
 	SecretScanner               SecretScanner               // S13
-	SpecRepository              SpecRepository              // the models the workflow names (D40)
-	CostService                 CostService                 // prices the model calls of a span (D40)
 	Clock                       func() time.Time
 	Logger                      *slog.Logger
 }
@@ -169,12 +167,6 @@ type ClaimRecheckService interface {
 type MonitorSettings struct {
 	RunTimeout time.Duration // S51 DeploySettings.RunTimeout; 0 or less makes latency unknown
 	JudgeModel string        // the model value S48 passes in JudgeRequest.Model
-	// LoginModel is the model of `forge login`. Its price limits tokens without a price when the workflow names no
-	// model with a price (D40).
-	LoginModel string
-	// HighestPricePerMillionUSD is the highest list price Forge knows, the last fallback of that limit. Tokens
-	// without a price are never counted as free. 0 means no price is known.
-	HighestPricePerMillionUSD float64
 }
 
 // MonitorThresholds are the limits of D04.
@@ -206,7 +198,6 @@ type CandidateServices struct {
 	PhaseService         PhaseService         // S03
 	SpecService          SpecService          // S05
 	SpecRepository       SpecRepository       // S05
-	SpecLintService      SpecLintService      // the lint rules, on the workspace spec
 	BuildService         BuildService         // S46
 	VerifyService        VerifyService        // S54
 	SimulationService    SimulationService    // S44
@@ -261,7 +252,6 @@ type UpdateDependencies struct {
 	CoreAdapter                 CoreAdapter                 // S07
 	EventSink                   EventSink                   // S07 EventLogService
 	WorkspaceRepository         UpdateWorkspaceRepository   // D21
-	StateLock                   LockingFileStore            // the live .forge folder; an install holds its lock
 	CandidateFactory            CandidateServicesFactory
 	ShadowRunService            ShadowRunService
 	LiveProbeService            LiveProbeService // S77; optional: nil fails an update only when a read node must be probed (R31)
@@ -284,7 +274,6 @@ type ReportPageView struct {
 	Ladder                                         []LadderRowView
 	LayerSections                                  []LayerSectionView
 	BuildCost, MonthlyCost                         string
-	LegacyBuildCost                                string              // "" when no older Forge recorded a cost
 	Diagram                                        *DiagramSectionView // nil means no "Workflow diagram" section
 }
 

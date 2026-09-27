@@ -110,13 +110,7 @@ type projectStatusOutput struct {
 	CurrentPhase  sharedmodels.ProjectPhase                              `json:"current_phase,omitempty"`
 	Phases        map[sharedmodels.ProjectPhase]sharedmodels.PhaseRecord `json:"phases,omitempty"`
 	BuildCostUSD  float64                                                `json:"build_cost_usd"`
-	// LegacyBuildCostUSD was recorded by an older Forge; UnknownCostTokens have no known price. Neither is in BuildCostUSD.
-	LegacyBuildCostUSD float64 `json:"legacy_build_cost_usd,omitempty"`
-	UnknownCostTokens  int     `json:"unknown_cost_tokens,omitempty"`
-	sharedmodels.CostQuality
-	StoppedRun      *deploymodels.RunIndexEntry `json:"stopped_run,omitempty"`
-	FrameworkNotice string                      `json:"framework_notice,omitempty"` // config.json disagrees with the signed framework
-	RunsError       string                      `json:"runs_error,omitempty"`       // why the runs could not be read
+	StoppedRun    *deploymodels.RunIndexEntry                            `json:"stopped_run,omitempty"`
 }
 
 // projectStatus reports the phases of the project, or that there is none yet.
@@ -129,19 +123,11 @@ func (toolbox *Toolbox) projectStatus(_ context.Context, _ json.RawMessage, _ ty
 	if err != nil {
 		return nil, err
 	}
-	// The runs are extra: runs that cannot be read are reported, they never hide the project's status.
-	stoppedRun, runsError := toolbox.lastRunWhenStopped()
-	output := projectStatusOutput{ProjectExists: true, Goal: state.Goal, CurrentPhase: state.Phase, Phases: state.Phases,
-		BuildCostUSD: state.BuildCostUSD, LegacyBuildCostUSD: state.LegacyBuildCostUSD, UnknownCostTokens: state.UnknownCostTokens, CostQuality: state.CostQuality,
-		StoppedRun: stoppedRun}
-	if toolbox.dependencies.FrameworkChangeService != nil {
-		output.FrameworkNotice = toolbox.dependencies.FrameworkChangeService.FrameworkNotice()
+	stoppedRun, err := toolbox.lastRunWhenStopped()
+	if err != nil {
+		return nil, err
 	}
-	if runsError != nil {
-		toolbox.dependencies.Logger.Warn("the runs could not be read for project_status", "error", runsError)
-		output.RunsError = runsError.Error()
-	}
-	return output, nil
+	return projectStatusOutput{ProjectExists: true, Goal: state.Goal, CurrentPhase: state.Phase, Phases: state.Phases, BuildCostUSD: state.BuildCostUSD, StoppedRun: stoppedRun}, nil
 }
 
 // lastRunWhenStopped returns the newest run of the deployed workflow when Forge stopped it before it started, else nil.
@@ -212,14 +198,14 @@ func (toolbox *Toolbox) signIntent(ctx context.Context, _ json.RawMessage, promp
 	if err != nil {
 		return nil, err
 	}
-	signRequest := requests.SignIntentRequest{SignedBy: requests.DefaultSignerName, Prompter: prompter}
+	signRequest := requests.SignIntentRequest{SignedBy: requests.DefaultSignerName}
 	if isSignedAlready {
 		if err := toolbox.checkFramework(ctx, prompter); err != nil {
 			return nil, err
 		}
 		return toolbox.dependencies.IntakeService.SignIntent(ctx, signRequest)
 	}
-	shownFramework, isFromLogin, err := intake.FrameworkToSign(toolbox.dependencies.FrameworkChangeService, intent)
+	frameworkLine, err := toolbox.signFrameworkLine(intent)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +213,7 @@ func (toolbox *Toolbox) signIntent(ctx context.Context, _ json.RawMessage, promp
 		ID:          signIntentQuestionID,
 		Kind:        sharedmodels.QuestionKindConfirm,
 		Text:        "Sign the intent contract in .forge/intent.yaml and start research?",
-		Why:         shared.FrameworkSignLine(shownFramework, isFromLogin) + ". Signing fixes what Forge will build. Everything after this is checked against it.",
+		Why:         frameworkLine + "Signing fixes what Forge will build. Everything after this is checked against it.",
 		Default:     sharedmodels.ConfirmAnswerNo,
 		Recommended: sharedmodels.ConfirmAnswerYes,
 	}
@@ -238,8 +224,6 @@ func (toolbox *Toolbox) signIntent(ctx context.Context, _ json.RawMessage, promp
 	if len(answer.Values) == 0 || answer.Values[0] != sharedmodels.ConfirmAnswerYes {
 		return "the user did not sign the intent; ask what they want to change", nil
 	}
-	// The yes covers the framework the question named, and only that one (D89, F1).
-	signRequest.ConfirmedFramework = shownFramework
 	return toolbox.dependencies.IntakeService.SignIntent(ctx, signRequest)
 }
 
@@ -250,6 +234,18 @@ func (toolbox *Toolbox) isSignedAndUnchanged(intent *intakemodels.IntentContract
 	}
 	description, err := toolbox.dependencies.IntentService.DescribeIntent()
 	return description.SignatureMatches, err
+}
+
+// signFrameworkLine is the framework the signature fixes, as the first line of the sign question's explanation.
+func (toolbox *Toolbox) signFrameworkLine(intent *intakemodels.IntentContract) (string, error) {
+	if toolbox.dependencies.FrameworkChangeService == nil {
+		return "", nil
+	}
+	framework, err := toolbox.dependencies.FrameworkChangeService.FrameworkToSign(intent)
+	if err != nil {
+		return "", err
+	}
+	return shared.FrameworkLoginLine(framework) + ". ", nil
 }
 
 // runResearchArguments are the arguments of run_research.
@@ -493,7 +489,6 @@ func (toolbox *Toolbox) runSimulation(ctx context.Context, arguments json.RawMes
 	request := requests.SimulateRequest{Window: defaultSimulationWindow, Faults: true, Seed: simulate.DefaultSimulationSeed}
 	if strings.TrimSpace(input.Window) != "" {
 		request.Window = strings.TrimSpace(input.Window)
-		request.ExplicitWindow = true
 	}
 	if input.Faults != nil {
 		request.Faults = *input.Faults
@@ -539,8 +534,7 @@ type readProjectFileArguments struct {
 }
 
 // ReadProjectFile reads one text file inside the project, never a secret file and never outside the folder. A
-// small file comes back whole; a long one, or a read with offset or limit, comes back as a line window. The .env
-// values in Forge's own files are hidden, because the text goes into the model's prompt.
+// small file comes back whole; a long one, or a read with offset or limit, comes back as a line window.
 func (toolbox *Toolbox) ReadProjectFile(_ context.Context, arguments json.RawMessage, _ types.Prompter) (any, error) {
 	var input readProjectFileArguments
 	if err := decodeToolArguments(readProjectFileToolName, arguments, &input); err != nil {
@@ -558,15 +552,6 @@ func (toolbox *Toolbox) ReadProjectFile(_ context.Context, arguments json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	text, err := readFileOrWindow(input, absolutePath, offset, limit)
-	if err != nil {
-		return nil, err
-	}
-	return toolbox.hideEnvValuesInRecord(absolutePath, text)
-}
-
-// readFileOrWindow reads the whole file when neither offset nor limit was given, else the asked lines.
-func readFileOrWindow(input readProjectFileArguments, absolutePath string, offset int, limit int) (string, error) {
 	if input.Offset == 0 && input.Limit == 0 {
 		return readWholeFileOrFirstLines(input.Path, absolutePath)
 	}

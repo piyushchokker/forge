@@ -46,35 +46,17 @@ func ToNewProjectState(request requests.InitProjectRequest, createdAt time.Time)
 	}
 }
 
-// ToStateWithCostsOf returns the state with every cost and call count of another state. Everything else stays.
-func ToStateWithCostsOf(state sharedmodels.ProjectState, costState sharedmodels.ProjectState) sharedmodels.ProjectState {
-	state.BuildCostUSD = costState.BuildCostUSD
-	state.LegacyBuildCostUSD = costState.LegacyBuildCostUSD
-	state.UnknownCostTokens = costState.UnknownCostTokens
-	state.UnknownCostRuns = costState.UnknownCostRuns
-	state.CodexCalls = costState.CodexCalls
-	state.CodexTokens = costState.CodexTokens
-	state.CostQuality = costState.CostQuality
-	return state
-}
-
 // ToProjectStatusDTO turns a saved project state into what the user sees.
 func ToProjectStatusDTO(state *sharedmodels.ProjectState) shareddtos.ProjectStatusDTO {
 	return shareddtos.ProjectStatusDTO{
-		Name:               state.Name,
-		Goal:               state.Goal,
-		Phase:              string(state.Phase),
-		CreatedAt:          state.CreatedAt.Format(displayTimeFormat),
-		UpdatedAt:          state.UpdatedAt.Format(displayTimeFormat),
-		BuildCostUSD:       state.BuildCostUSD,
-		LegacyBuildCostUSD: state.LegacyBuildCostUSD,
-		UnknownCostTokens:  state.UnknownCostTokens,
-		HasUnknownCost:     state.HasUnknownCost,
-		CostIsEstimate:     state.CostIsEstimate,
-		CodexCalls:         state.CodexCalls,
-		CodexTokens:        state.CodexTokens,
-		Phases:             toPhaseStatusDTOs(state),
-		Gates:              toGateDecisionDTOs(state.Gates),
+		Name:         state.Name,
+		Goal:         state.Goal,
+		Phase:        string(state.Phase),
+		CreatedAt:    state.CreatedAt.Format(displayTimeFormat),
+		UpdatedAt:    state.UpdatedAt.Format(displayTimeFormat),
+		BuildCostUSD: state.BuildCostUSD,
+		Phases:       toPhaseStatusDTOs(state),
+		Gates:        toGateDecisionDTOs(state.Gates),
 	}
 }
 

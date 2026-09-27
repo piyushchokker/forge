@@ -6,7 +6,6 @@ import (
 
 	"harness_cli/internal/adapters/openrouteradapters"
 	"harness_cli/internal/apperrors/agenterrors"
-	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
@@ -100,24 +99,15 @@ func (toolbox *Toolbox) Run(ctx context.Context, call types.ToolCall, prompter t
 	if len(arguments) == 0 {
 		arguments = json.RawMessage("{}")
 	}
-	output, err := toolbox.checkAndRunTool(ctx, tool, arguments, prompter)
-	if toolbox.dependencies.PhaseRuns != nil {
-		toolbox.dependencies.PhaseRuns.EndRun(ctx, err)
+	if err := toolbox.checkFrameworkBeforeStage(ctx, call.Name, prompter); err != nil {
+		return errorToolResult(err)
 	}
+	output, err := tool.handler(ctx, arguments, prompter)
 	if err != nil {
 		toolbox.dependencies.Logger.Warn("agent tool failed", "tool", call.Name, "error", err)
 		return errorToolResult(err)
 	}
 	return types.ToolResult{Text: encodeToolOutput(output)}
-}
-
-// checkAndRunTool checks the framework and runs the tool. A failed check ends the call like a failed tool does, because
-// signing again may have stopped in the middle with intake still open.
-func (toolbox *Toolbox) checkAndRunTool(ctx context.Context, tool agentTool, arguments json.RawMessage, prompter types.Prompter) (any, error) {
-	if err := toolbox.checkFrameworkBeforeStage(ctx, tool.definition.Function.Name, prompter); err != nil {
-		return nil, err
-	}
-	return tool.handler(ctx, arguments, prompter)
 }
 
 // checkFrameworkBeforeStage asks the person before a stage works for another framework than the one config.json names
@@ -131,7 +121,10 @@ func (toolbox *Toolbox) checkFrameworkBeforeStage(ctx context.Context, toolName 
 
 // checkFramework asks the person when config.json names another framework than the signed contract.
 func (toolbox *Toolbox) checkFramework(ctx context.Context, prompter types.Prompter) error {
-	return intake.CheckFramework(ctx, toolbox.dependencies.FrameworkChangeService, prompter)
+	if toolbox.dependencies.FrameworkChangeService == nil {
+		return nil
+	}
+	return toolbox.dependencies.FrameworkChangeService.CheckFrameworkBeforeStage(ctx, prompter)
 }
 
 // findTool returns the tool with this name.

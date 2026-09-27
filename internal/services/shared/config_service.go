@@ -28,7 +28,6 @@ func NewProjectConfigService(repository types.ProjectConfigRepository, logger *s
 }
 
 // LoadConfig returns the saved config. A missing file is an empty config, so callers can read it before it exists.
-// Loading never writes a file, and never fills a blank framework: the FrameworkFinder decides that (D75).
 func (service *projectConfigService) LoadConfig() (*sharedmodels.ProjectConfig, error) {
 	config, err := service.repository.FindProjectConfig()
 	if errors.Is(err, fs.ErrNotExist) {
@@ -39,8 +38,24 @@ func (service *projectConfigService) LoadConfig() (*sharedmodels.ProjectConfig, 
 		return nil, sharederrors.NewErrLoadingConfig(service.repository.StorageLocation(), err)
 	}
 	normalizeProjectConfig(config)
-	config.Framework = strings.ToLower(strings.TrimSpace(config.Framework))
+	if err := service.fillBlankFrameworkOnce(config); err != nil {
+		return nil, err
+	}
 	return config, nil
+}
+
+// fillBlankFrameworkOnce repairs a config from before the framework had one place: it takes the first copy that
+// exists (preferences, then answers) and saves it as the top-level framework. After that the copies are never read.
+func (service *projectConfigService) fillBlankFrameworkOnce(config *sharedmodels.ProjectConfig) error {
+	config.Framework = strings.ToLower(strings.TrimSpace(config.Framework))
+	if config.Framework != "" {
+		return nil
+	}
+	config.Framework = findFrameworkCopy(config)
+	if config.Framework == "" {
+		return nil
+	}
+	return service.SaveConfig(config)
 }
 
 // SaveConfig writes the config with the current schema version. It never writes a second copy of the framework.
@@ -49,9 +64,7 @@ func (service *projectConfigService) SaveConfig(config *sharedmodels.ProjectConf
 		config = emptyProjectConfig()
 	}
 	normalizeProjectConfig(config)
-	if config.Framework != "" {
-		removeFrameworkCopies(config) // a copy is deleted only once the framework itself is saved
-	}
+	removeFrameworkCopies(config)
 	config.SchemaVersion = sharedmodels.CurrentProjectConfigSchemaVersion
 	if err := service.repository.SaveProjectConfig(config); err != nil {
 		service.logger.Error("saving the project config failed", "error", err)
@@ -100,16 +113,12 @@ func setPreference(config *sharedmodels.ProjectConfig, key string, value string)
 	return nil
 }
 
-// RememberAnswer saves one answer, replacing the earlier answer for the same slot or question text. The framework is
-// never saved here: only login, signing and the check before a stage write it (D75). A different framework than the
-// saved one is still refused.
+// RememberAnswer saves one answer, replacing the earlier answer for the same slot or question text. The framework
+// is saved only as the top-level framework, and only when none is saved yet.
 func (service *projectConfigService) RememberAnswer(answer sharedmodels.ConfigAnswer) error {
 	return service.updateConfig(func(config *sharedmodels.ProjectConfig) error {
 		remembered := normalizeConfigAnswer(answer)
 		if remembered.Slot == intakemodels.FrameworkSlot {
-			if config.Framework == "" {
-				return nil
-			}
 			return fixFramework(config, firstConfigAnswerValue(remembered))
 		}
 		if remembered.AnsweredAt == "" {
@@ -256,9 +265,8 @@ func guardFrameworkIsKnown(framework string) error {
 	return sharederrors.NewErrUnknownFramework(framework, intakemodels.FrameworkOptions())
 }
 
-// FindFrameworkCopy returns the framework an old config kept in its preferences or answers, or "". Only the
-// FrameworkFinder uses it, and only when no contract exists.
-func FindFrameworkCopy(config *sharedmodels.ProjectConfig) string {
+// findFrameworkCopy returns the framework an old config kept in its preferences or answers, or "".
+func findFrameworkCopy(config *sharedmodels.ProjectConfig) string {
 	if copied := strings.ToLower(strings.TrimSpace(config.Preferences[intakemodels.FrameworkSlot])); copied != "" {
 		return copied
 	}

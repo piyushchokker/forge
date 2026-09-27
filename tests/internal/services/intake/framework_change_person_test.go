@@ -168,7 +168,7 @@ func TestFrameworkToSignOfASignedContractIsTheSignedOne(t *testing.T) {
 	harness, _ := signedN8nProject(t)
 	editFrameworkInConfig(t, harness, "python")
 
-	framework, _, err := newFrameworkChangeService(harness).FrameworkToSign(harness.savedIntent(t))
+	framework, err := newFrameworkChangeService(harness).FrameworkToSign(harness.savedIntent(t))
 
 	requireNoError(t, err, "FrameworkToSign")
 	if framework != "n8n" {

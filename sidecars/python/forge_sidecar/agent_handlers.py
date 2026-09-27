@@ -61,10 +61,7 @@ async def handle_agent_fork(services: HostServices, params: dict) -> dict:
 
 
 async def handle_agent_abort(services: HostServices, params: dict) -> dict:
-    """Stops a running run; answers aborted false for an unknown, finished or already stopping run.
-
-    Forge may have stopped waiting for the run's own answer, so this one already has the usage counted so far.
-    """
+    """Stops a running run; answers aborted false for an unknown, finished or already stopping run."""
     validation_error = validate_abort_params(params)
     if validation_error is not None:
         raise RequestFailed(validation_error)
@@ -72,7 +69,4 @@ async def handle_agent_abort(services: HostServices, params: dict) -> dict:
     if handle is None:
         return {"aborted": False}
     aborted = request_run_abort(handle, ABORT_REASON_ABORTED, GATE_DENY_RUN_ABORTED)
-    usage = handle.usage_so_far() if aborted and handle.usage_so_far is not None else None
-    if usage is None:
-        return {"aborted": aborted}
-    return {"aborted": aborted, "usage": usage}
+    return {"aborted": aborted}

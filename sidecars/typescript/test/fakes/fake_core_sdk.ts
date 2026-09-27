@@ -1,9 +1,8 @@
 // fake_core_sdk.ts turns the language-neutral `fake_core` of an S09 conformance transcript
 // (sidecars/protocol/README.md §4) into a FakeAgentSdk script.
 
-import { FakeAgentSdk, modelCallMessages } from "./fake_sdk.ts";
-import type { FakeModelCall, FakeSdkStep } from "./fake_sdk.ts";
-import { telemetryBody } from "./fake_telemetry.ts";
+import { FakeAgentSdk } from "./fake_sdk.ts";
+import type { FakeSdkStep } from "./fake_sdk.ts";
 
 // stopReasonSubtypes maps a wire stop_reason to the SDK result subtype that produces it (spec D11).
 const stopReasonSubtypes: Record<string, string> = {
@@ -18,21 +17,12 @@ export function fakeSdkFromCore(fakeCore: Record<string, unknown>): FakeAgentSdk
   return new FakeAgentSdk([scriptFromCore(fakeCore)]);
 }
 
-// scriptFromCore lists the steps in fake_core order: init, model calls, telemetry, events, tool calls, then the end of the run.
+// scriptFromCore lists the steps in fake_core order: init, events, tool calls, then the end of the run.
 export function scriptFromCore(fakeCore: Record<string, unknown>): FakeSdkStep[] {
   const result = (fakeCore.result ?? {}) as Record<string, unknown>;
   const usage = (result.usage ?? {}) as Record<string, unknown>;
   const steps: FakeSdkStep[] = [];
   steps.push({ kind: "message", message: { type: "system", subtype: "init", session_id: String(result.session_id ?? ""), model: String(usage.model ?? "claude-opus-5-5"), tools: [] } });
-  for (const modelCall of (fakeCore.model_calls ?? []) as Record<string, unknown>[]) {
-    for (const message of modelCallMessages(fakeModelCallFrom(modelCall))) {
-      steps.push({ kind: "message", message });
-    }
-  }
-  if (fakeCore.telemetry_calls !== undefined) {
-    const calls = fakeCore.telemetry_calls as Record<string, unknown>[];
-    steps.push({ kind: "telemetry", body: telemetryBody(calls.map((call) => ({ requestId: call.request_id, model: call.model, querySource: String(call.query_source) }))) });
-  }
   const events = (fakeCore.events ?? []) as Record<string, unknown>[];
   for (let index = 0; index < events.length; index += 1) {
     steps.push({ kind: "message", message: messageFromEvent(events[index], index) });
@@ -43,18 +33,6 @@ export function scriptFromCore(fakeCore: Record<string, unknown>): FakeSdkStep[]
   }
   steps.push(endOfRun(fakeCore));
   return steps;
-}
-
-// fakeModelCallFrom reads one entry of fake_core.model_calls.
-function fakeModelCallFrom(modelCall: Record<string, unknown>): FakeModelCall {
-  return {
-    id: String(modelCall.id),
-    inputTokens: Number(modelCall.input_tokens),
-    outputTokens: Number(modelCall.output_tokens),
-    cacheReadTokens: Number(modelCall.cache_read_tokens ?? 0),
-    cacheWriteTokens: Number(modelCall.cache_write_tokens ?? 0),
-    costUsd: modelCall.cost_usd as number | undefined,
-  };
 }
 
 function messageFromEvent(event: Record<string, unknown>, index: number): Record<string, unknown> {
@@ -102,27 +80,8 @@ function resultMessageFromCore(result: Record<string, unknown>): Record<string, 
       cache_creation_input_tokens: usage.cache_write_tokens,
     },
   };
-  if (Array.isArray(usage.session_models)) {
-    message.modelUsage = modelUsageFromSessionModels(usage.session_models as Record<string, unknown>[]);
-  }
   if (result.structured_output_json !== undefined) {
     message.structured_output = result.structured_output_json;
   }
   return message;
-}
-
-// modelUsageFromSessionModels turns the wire's session_models back into the SDK's modelUsage.
-function modelUsageFromSessionModels(sessionModels: Record<string, unknown>[]): Record<string, unknown> {
-  const modelUsage: Record<string, unknown> = {};
-  for (const sessionModel of sessionModels) {
-    modelUsage[String(sessionModel.model)] = {
-      inputTokens: sessionModel.input_tokens,
-      outputTokens: sessionModel.output_tokens,
-      thinkingTokens: sessionModel.thinking_tokens,
-      webSearchRequests: sessionModel.web_search_requests,
-      cacheReadInputTokens: sessionModel.cache_read_tokens,
-      cacheCreationInputTokens: sessionModel.cache_write_tokens,
-    };
-  }
-  return modelUsage;
 }

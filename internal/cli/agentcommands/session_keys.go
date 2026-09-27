@@ -105,19 +105,6 @@ func (model *SessionModel) interruptTurn() {
 	}
 }
 
-// WaitForInterruptedTurn cancels a turn that still runs after the screen closed and waits until it ended, at most for
-// the limit. A tool then has the time to write how its phase ended to the event log.
-func (model *SessionModel) WaitForInterruptedTurn(limit time.Duration) {
-	if !model.Busy || model.turnEnded == nil {
-		return
-	}
-	model.interruptTurn()
-	select {
-	case <-model.turnEnded:
-	case <-time.After(limit):
-	}
-}
-
 // recallHistory puts an earlier prompt in the box.
 func (model *SessionModel) recallHistory(direction string) {
 	if len(model.History) == 0 {
@@ -163,16 +150,14 @@ func (model *SessionModel) submitPrompt() tea.Cmd {
 // startTurn runs one agent turn on its own goroutine (a Bubble Tea command) and starts the spinner.
 func (model *SessionModel) startTurn(prompt string) tea.Cmd {
 	turnContext, cancel := model.Dependencies.NewTurnContext()
-	model.beginWork()
+	model.Busy = true
+	model.turnStartedAt = time.Now()
 	model.CancelTurn = cancel
 	agentService := model.Dependencies.AgentService
 	session := model.Session
 	prompter := NewScreenPrompter(turnContext, model.Sender)
 	observer := ScreenObserver{Sender: model.Sender}
-	turnEnded := make(chan struct{})
-	model.turnEnded = turnEnded
 	runTurn := func() tea.Msg {
-		defer close(turnEnded)
 		err := agentService.RunTurn(turnContext, session, prompt, prompter, observer)
 		return types.TurnFinishedMessage{Err: err}
 	}
@@ -216,13 +201,8 @@ func (model *SessionModel) PrintError(message string) {
 // SessionState returns the conversation the screen is showing.
 func (model *SessionModel) SessionState() *types.Session { return model.Session }
 
-// SessionUsage returns what the session used so far, with the Codex calls of its phases.
-func (model *SessionModel) SessionUsage() types.SessionUsage {
-	usage := model.Usage
-	usage.CodexCalls = model.codexCalls
-	usage.CodexTokens = model.codexTokens
-	return usage
-}
+// SessionUsage returns what the session used so far.
+func (model *SessionModel) SessionUsage() types.SessionUsage { return model.Usage }
 
 // IsLoggedIn reports whether the project has an OpenRouter key.
 func (model *SessionModel) IsLoggedIn() bool { return model.LoggedIn }
@@ -250,7 +230,8 @@ func (model *SessionModel) OpenLogin() { model.openLoginInput() }
 // BeginCompaction starts the compaction the /compact command validated.
 func (model *SessionModel) BeginCompaction(request requests.CompactConversationRequest) tea.Cmd {
 	compactionContext, cancel := model.Dependencies.NewTurnContext()
-	model.beginWork()
+	model.Busy = true
+	model.turnStartedAt = time.Now()
 	model.CancelTurn = cancel
 	model.Print(renderNotice(model.styles, "Compacting the conversation… (esc to stop)"))
 	agentService := model.Dependencies.AgentService
@@ -266,8 +247,6 @@ func (model *SessionModel) BeginCompaction(request requests.CompactConversationR
 func (model *SessionModel) clearConversation() {
 	model.Session = model.Dependencies.AgentService.NewSession(model.Session.Model)
 	model.Usage = types.SessionUsage{}
-	model.usageKnown = false
-	model.codexCalls, model.codexTokens = 0, 0
 	model.Print(renderNotice(model.styles, "Started a new conversation. The project's files are unchanged."))
 }
 
@@ -346,7 +325,7 @@ func (model *SessionModel) advanceLogin(typedValue string) tea.Cmd {
 	if model.LoginStep == loginStepFramework {
 		return model.finishLoginInput(model.LoginKey, model.LoginModel, strings.ToLower(typedValue))
 	}
-	if _, isFrameworkFixed := model.Dependencies.LoginService.FixedFramework(); isFrameworkFixed || model.Dependencies.LoginService.FrameworkSettledAtSigning() {
+	if _, isFrameworkFixed := model.Dependencies.LoginService.FixedFramework(); isFrameworkFixed {
 		return model.finishLoginInput(model.LoginKey, typedValue, "")
 	}
 	model.openLoginFrameworkInput(typedValue)
@@ -405,12 +384,8 @@ func (model *SessionModel) handleLoginFinished(message types.LoginFinishedMessag
 	if message.Model != "" {
 		loggedInModel = message.Model
 	}
-	frameworkText := " · framework " + SanitizeScreenText(message.Framework)
-	if message.Framework == "" {
-		frameworkText = " · " + shared.FrameworkSettledAtSigningLine
-	}
 	model.Print(model.styles.bulletDone.Render(glyphBullet) + " Logged in to OpenRouter with key " + message.MaskedKey +
-		" · model " + SanitizeScreenText(loggedInModel) + frameworkText)
+		" · model " + SanitizeScreenText(loggedInModel) + " · framework " + SanitizeScreenText(message.Framework))
 	if message.WasFrameworkFixed {
 		fixedFramework, _ := model.Dependencies.LoginService.FixedFramework()
 		model.Print(renderNotice(model.styles, sharederrors.FrameworkFixedMessage(fixedFramework, intakemodels.FrameworkOptions())))

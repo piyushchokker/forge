@@ -146,13 +146,11 @@ func TestASpecWithoutATargetMustBeDesignedAgain(t *testing.T) {
 	}
 }
 
-// Steps that start no phase use one helper: it checks the contract, config.json and the spec; a nil service is an error (F08).
+// Steps that start no phase use one helper: it checks the contract, config.json and the spec; a nil service checks nothing.
 func TestTheStepCheckComparesTheContractAndTheSpec(t *testing.T) {
 	harness := deployedN8nProject(t)
 	requireNoError(t, intake.CheckFrameworkAndSpec(t.Context(), newRunCheckService(harness)), "the step check")
-	if err := intake.CheckFrameworkAndSpec(t.Context(), nil); errorCodeOf(err) != "framework_check_missing" {
-		t.Errorf("without a service: err = %v, want framework_check_missing", err)
-	}
+	requireNoError(t, intake.CheckFrameworkAndSpec(t.Context(), nil), "the step check without a service")
 
 	saveSpecForTarget(t, harness, &sharedmodels.ProductTarget{Framework: "crewai", Hosting: sharedmodels.HostingThisComputer})
 	if err := intake.CheckFrameworkAndSpec(t.Context(), newRunCheckService(harness)); errorCodeOf(err) != "framework_mismatch" {

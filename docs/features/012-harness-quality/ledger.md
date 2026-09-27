@@ -8,7 +8,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 |---|---|---|---|---|---|
 | S01-001 | S01 Part A / fix | Build directly in the picked framework; no TypeScript project built first and converted at the end | 17 | TODO | |
 | S01-002 | S01 Part A / fix | Framework is checked at every stage by fixed non-AI code that gives the same answer every time | 5 | TODO | |
-| S01-003 | S01 Part A / how the check works | Login choice is chosen once in forge login and always wins, also when the request names another framework | 4 | DONE | tests/e2e/framework_fixed_e2e_test.go TestLoginTwiceKeepsTheFirstFrameworkWithTheRealBinary; tests/internal/services/intake TestRequestNamingAnotherFrameworkIsIgnoredAndTheTargetIsTheLoginFramework |
+| S01-003 | S01 Part A / how the check works | Login choice is chosen once in forge login and always wins, also when the request names another framework | 4 | TODO | |
 | S01-004 | S01 Part A / how the check works | Forge copies the framework into intent.yaml, user signs it, and each stage start and end compares it with what is really built | 4 | TODO | |
 | S01-005 | S01 Part A / how the check works | Start stage compares the login choice in .forge/config.json with intent.yaml | 5 | TODO | |
 | S01-006 | S01 Part A / how the check works | Research stage compares the framework the questions are about with intent.yaml | 5 | TODO | |
@@ -26,32 +26,32 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S01-018 | S01 Part A / each framework | Agent SDK runs agents inside a full workflow, with approval | 22 | TODO | |
 | S01-019 | S01 Part A / what you will see | Line "Framework: CrewAI (from your login)" is shown at every stage | 5 | TODO | |
 | S01-020 | S01 Part A / what you will see | If the framework cannot do something, the user hears it during design, not at the end | 5 | TODO | |
-| S01-021 | S01 Part A / what you will see | forge login prints that the framework choice is fixed, names the file .forge/config.json to edit, and lists the six names | 4 | DONE | tests/internal/cli/sharedcommands TestFirstLoginTellsThatTheFrameworkIsFixedBeforeAskingIt; tests/e2e TestLoginTwiceKeepsTheFirstFrameworkWithTheRealBinary |
+| S01-021 | S01 Part A / what you will see | forge login prints that the framework choice is fixed, names the file .forge/config.json to edit, and lists the six names | 4 | TODO | |
 | S01-022 | S01 Part A / what you will see | After a manual edit of config.json Forge notices, asks to sign again, then makes a new design and a new build | 4 | TODO | |
 | S01-023 | S01 Part A / right Python | Forge no longer takes the normal python3; it finds a version that fits the framework and uses it only inside the project folder | 6 | TODO | |
 | S01-024 | S01 Part A / right Python | Forge asks before setting up the fitting Python in the project folder, then reports Python and package versions ready | 6 | TODO | |
 | S01-025 | S01 Part A / right Python | If no fitting Python exists, Forge can download one after the user says yes | 6 | TODO | |
 | S01-026 | S01 Part A / right Python | The Python check runs before research so no money is spent on work that cannot run | 6 | TODO | |
-| S01-027 | S01 Part A / what does not change | One project has one framework; Agent SDK means the Claude Agent SDK for TypeScript | 4 | DONE | tests/internal TestTopLevelFrameworkWinsOverDifferentCopies, TestAgentSDKTargetIsNamedAgentSDK |
-| S01-028 | S01 step 1 / ProductTarget | Add internal/models/sharedmodels/product_target.go with ProductTarget struct fields Framework, Version, Hosting and their yaml/json tags | 4 | DONE | tests/internal/models/sharedmodels/product_target_test.go TestEveryModelThatCarriesTheTargetOmitsItWhenEmpty, TestIntentFileWritesTheTargetOnlyWhenItIsSet |
-| S01-029 | S01 step 1 / ProductTarget | Add target to IntentContract, WorkflowSpec, saved research, BuildResult, simulation result, verify report and deployment.json with omitempty so old files keep hash and signature | 4 | DONE | TestEveryModelThatCarriesTheTargetOmitsItWhenEmpty, TestSpecHashKeepsOldHashWithoutTargetAndChangesWithIt, TestAnalyzeGapsCopiesTheSignedTarget, TestBuildCopiesTheSignedTargetIntoItsResult, TestSimulateCopiesTheSignedTarget, TestVerifyCopiesTheSignedTargetIntoTheReport in tests/internal (deployment.json keeps its framework field, D37) |
-| S01-030 | S01 step 1 / source of truth | Login choice saved once as framework in .forge/config.json is the source of truth; Go copies it to target in intent.yaml which the user signs; later stages compare with signed value | 4 | DONE | tests/internal/services/shared TestFirstLoginSavesTheFrameworkOnlyInTheConfig; tests/internal/services/intake TestRequestNamingAnotherFrameworkIsIgnoredAndTheTargetIsTheLoginFramework, TestFrameworkToSignIsTheLoginFramework, TestSigningAfterTheConfigChangedAsksOnce; tests/e2e TestAChangedFrameworkStopsTheNextStageWithTheRealBinary, TestResumeWithAnAnswersFileDoesNotSignAnotherFrameworkWithTheRealBinary |
-| S01-031 | S01 step 1 / source of truth | A model never writes either the config framework or the intent target | 4 | DONE | tests/internal/services/design TestProposeVariantsSavesTheSignedTargetOverTheArchitectsOne; tests/internal/services/shared TestSetPreferencesRefusesToReplaceTheSavedFramework, TestRememberAndForgetAnswersCannotChangeTheSavedFramework |
-| S01-032 | S01 step 1 / FrameworkOf | FrameworkOf returns an error for a missing or unknown value in new projects; only an old intent without target may mean TypeScript and Forge says so | 4 | DONE | tests/internal/services/intake/framework_of_test.go TestFrameworkOfReadsTheTargetFirstAndRefusesUnknownNames, TestFrameworkOfMeansTypeScriptOnlyForAnOldIntentWithoutTarget; TestAnOldContractIsAnnouncedAsTypeScriptAtTheStageStart |
-| S01-033 | S01 step 1 / frameworkOrDefault | frameworkOrDefault refuses an unknown name instead of replacing it and lists the allowed names | 4 | DONE | tests/internal/services/shared TestFirstLoginRefusesAnUnknownFramework; tests/internal/services/intake TestFrameworkOfListsTheSixNamesWhenTheTargetIsUnknown |
-| S01-034 | S01 step 1 / fixed after first login | First forge login and first /login ask for the framework and say it is fixed for this project after Enter | 4 | DONE | tests/internal/cli/sharedcommands TestFirstLoginTellsThatTheFrameworkIsFixedBeforeAskingIt; tests/internal/cli/agentcommands TestFirstLoginBoxSaysTheFrameworkIsFixedBeforeAskingIt |
-| S01-035 | S01 step 1 / fixed after first login | Later forge login and /login do not ask; keep saved framework and print the fixed message; key and model can still change | 4 | DONE | tests/internal/services/shared TestLaterLoginKeepsTheFrameworkAndStillSavesKeyAndModel; tests/internal/cli/agentcommands TestLaterLoginBoxDoesNotAskTheFrameworkAndPrintsTheMessage |
-| S01-036 | S01 step 1 / fixed after first login | Three lines piped in with another framework save key and model, keep framework, print the same message, exit 0 | 4 | DONE | tests/internal/cli/sharedcommands TestSecondLoginWithAnotherFrameworkKeepsItSavesModelAndExitsZero; tests/e2e TestLoginTwiceKeepsTheFirstFrameworkWithTheRealBinary |
-| S01-037 | S01 step 1 / fixed after first login | SetPreferences and RememberAnswer refuse to replace a saved framework with another one | 4 | DONE | tests/internal/services/shared TestSetPreferencesRefusesToReplaceTheSavedFramework, TestRememberAndForgetAnswersCannotChangeTheSavedFramework |
-| S01-038 | S01 step 1 / fixed after first login | start_project with slot framework in forget_answers or change_answers is refused with the same message; update tool text and internal/assets/agent/system_prompt.md | 4 | DONE | tests/internal/services/intake TestStartProjectRefusesToForgetOrChangeTheFixedFramework; tests/internal/services/agent TestStartProjectTextAndSystemPromptSayTheFrameworkIsFixed |
-| S01-039 | S01 step 1 / fixed after first login | forge login --help drops the words "or with start_project" | 4 | DONE | tests/e2e TestLoginHelpDoesNotMentionChangingTheFrameworkWithStartProject; tests/internal/cli/sharedcommands TestLoginHelpDoesNotOfferChangingTheFrameworkWithStartProject |
-| S01-040 | S01 step 1 / fixed after first login | Request text naming another framework is ignored for the choice, nothing is asked, and the line "Framework: crewai (from your login)" is always visible | 4 | DONE | tests/internal/services/intake TestRequestNamingAnotherFrameworkIsIgnoredAndTheTargetIsTheLoginFramework, TestAStartedStageAnnouncesTheFramework; tests/internal/cli/agentcommands TestANoticeStaysOnScreen |
-| S01-041 | S01 step 1 / one place only | For the framework read only the top-level framework key; ignore copies in preferences, answers and credentials.json and stop writing them | 4 | DONE | tests/internal/services/shared TestNothingWritesCopiesOfTheFramework, TestTopLevelFrameworkWinsOverDifferentCopies, TestFirstLoginSavesTheFrameworkOnlyInTheConfig |
-| S01-042 | S01 step 1 / one place only | Old files: if framework is blank take the first existing copy and save it once; if both exist and differ, framework wins | 4 | DONE | tests/internal/services/intake TestTheFrameworkFinderAppliesOneRule, TestTheFrameworkMatrixOfConfigContractAndOldCopies, TestRunIntakeFromAnAnswersFileSavesItsFrameworkWhenNoneIsSavedYet; tests/internal/app TestTheLiveLoginFindsAnOldCredentialsCopyWithoutAContract |
-| S01-043 | S01 step 1 / after manual change | Unknown name in config.json stops Forge and lists the six names | 4 | DONE | tests/internal/services/intake TestFrameworkChangeServiceStopsOnAnUnknownNameAndListsTheSix; tests/internal/services/shared TestLoginRefusesAnUnknownFrameworkEditedIntoTheConfig |
-| S01-044 | S01 step 1 / after manual change | Known but different name asks "You changed the framework from X to Y... Sign again for Y?" | 4 | DONE | tests/internal/services/intake TestFrameworkChangeServiceYesWritesTheNewTargetAndSignsAgain (exact question), TestSigningQuestionNamesTheRealSourceOfTheChosenFramework; tests/internal/app TestTheLiveChatToolsAskThePersonAboutAChangedFramework; tests/e2e TestSigningAfterTheConfigChangedAsksInTheTerminalWithTheRealBinary |
-| S01-045 | S01 step 1 / after manual change | After yes Go writes the new target, user signs, design and build restart; old research answers unused; old product folder kept | 4 | DONE | tests/internal/services/intake TestFrameworkChangeServiceYesWritesTheNewTargetAndSignsAgain (new target, signature, design and build stale, old product folder kept); tests/e2e TestResumeStartsResearchAgainAfterAYesWithTheRealBinary (old research not used) |
-| S01-046 | S01 step 1 / after manual change | After no, or headless, Forge stops and changes nothing | 4 | DONE | tests/internal/services/intake TestFrameworkChangeServiceNoOrHeadlessStopsAndChangesNothing; tests/e2e TestAChangedFrameworkStopsTheNextStageWithTheRealBinary |
+| S01-027 | S01 Part A / what does not change | One project has one framework; Agent SDK means the Claude Agent SDK for TypeScript | 4 | TODO | |
+| S01-028 | S01 step 1 / ProductTarget | Add internal/models/sharedmodels/product_target.go with ProductTarget struct fields Framework, Version, Hosting and their yaml/json tags | 4 | TODO | |
+| S01-029 | S01 step 1 / ProductTarget | Add target to IntentContract, WorkflowSpec, saved research, BuildResult, simulation result, verify report and deployment.json with omitempty so old files keep hash and signature | 4 | TODO | |
+| S01-030 | S01 step 1 / source of truth | Login choice saved once as framework in .forge/config.json is the source of truth; Go copies it to target in intent.yaml which the user signs; later stages compare with signed value | 4 | TODO | |
+| S01-031 | S01 step 1 / source of truth | A model never writes either the config framework or the intent target | 4 | TODO | |
+| S01-032 | S01 step 1 / FrameworkOf | FrameworkOf returns an error for a missing or unknown value in new projects; only an old intent without target may mean TypeScript and Forge says so | 4 | TODO | |
+| S01-033 | S01 step 1 / frameworkOrDefault | frameworkOrDefault refuses an unknown name instead of replacing it and lists the allowed names | 4 | TODO | |
+| S01-034 | S01 step 1 / fixed after first login | First forge login and first /login ask for the framework and say it is fixed for this project after Enter | 4 | TODO | |
+| S01-035 | S01 step 1 / fixed after first login | Later forge login and /login do not ask; keep saved framework and print the fixed message; key and model can still change | 4 | TODO | |
+| S01-036 | S01 step 1 / fixed after first login | Three lines piped in with another framework save key and model, keep framework, print the same message, exit 0 | 4 | TODO | |
+| S01-037 | S01 step 1 / fixed after first login | SetPreferences and RememberAnswer refuse to replace a saved framework with another one | 4 | TODO | |
+| S01-038 | S01 step 1 / fixed after first login | start_project with slot framework in forget_answers or change_answers is refused with the same message; update tool text and internal/assets/agent/system_prompt.md | 4 | TODO | |
+| S01-039 | S01 step 1 / fixed after first login | forge login --help drops the words "or with start_project" | 4 | TODO | |
+| S01-040 | S01 step 1 / fixed after first login | Request text naming another framework is ignored for the choice, nothing is asked, and the line "Framework: crewai (from your login)" is always visible | 4 | TODO | |
+| S01-041 | S01 step 1 / one place only | For the framework read only the top-level framework key; ignore copies in preferences, answers and credentials.json and stop writing them | 4 | TODO | |
+| S01-042 | S01 step 1 / one place only | Old files: if framework is blank take the first existing copy and save it once; if both exist and differ, framework wins | 4 | TODO | |
+| S01-043 | S01 step 1 / after manual change | Unknown name in config.json stops Forge and lists the six names | 4 | TODO | |
+| S01-044 | S01 step 1 / after manual change | Known but different name asks "You changed the framework from X to Y... Sign again for Y?" | 4 | TODO | |
+| S01-045 | S01 step 1 / after manual change | After yes Go writes the new target, user signs, design and build restart; old research answers unused; old product folder kept | 4 | TODO | |
+| S01-046 | S01 step 1 / after manual change | After no, or headless, Forge stops and changes nothing | 4 | TODO | |
 | S01-047 | S01 step 2 / CheckFrameworkMatch | Add pure function CheckFrameworkMatch and FrameworkEvidence in internal/services/intake/framework_match.go using no model, network, clock or file | 5 | TODO | |
 | S01-048 | S01 step 2 / rules | Rule 1: the intent framework must be one of the known names | 5 | TODO | |
 | S01-049 | S01 step 2 / rules | Rule 2: compare exact lower-case names; python and crewai are different | 5 | TODO | |
@@ -125,23 +125,23 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S01-117 | S01 errors | framework_not_proven exit 6: no evidence, or framework_steps is 0 | 5 | TODO | |
 | S01-118 | S01 errors | framework_has_no_strategy internal: a part is not registered | 17 | TODO | |
 | S01-119 | S01 errors | framework_runtime_missing exit 9: no fitting Python, Node, package or n8n; says what to install | 6 | TODO | |
-| S01-120 | S01 errors | framework_is_fixed exit 2: chat or a command tries to change the saved framework; says which file to edit | 4 | DONE | tests/internal/services/intake TestStartProjectRefusesToForgetOrChangeTheFixedFramework; tests/internal/services/agent TestStartProjectRefusesAnotherFrameworkBeforeItCreatesTheProject |
-| S01-121 | S01 errors | unknown_framework exit 2 exists already and keeps working | 4 | DONE | tests/internal/services/shared TestFirstLoginRefusesAnUnknownFramework; tests/internal/services/intake TestFrameworkOfReadsTheTargetFirstAndRefusesUnknownNames |
+| S01-120 | S01 errors | framework_is_fixed exit 2: chat or a command tries to change the saved framework; says which file to edit | 4 | TODO | |
+| S01-121 | S01 errors | unknown_framework exit 2 exists already and keeps working | 4 | TODO | |
 | S01-122 | S01 tests | All pairs: 6 frameworks times 6 products through the validator; exactly 6 of 36 pairs pass | 5 | TODO | |
 | S01-123 | S01 tests | Same input 100 calls gives same answer; a model stub that fails when called proves no model is used | 5 | TODO | |
 | S01-124 | S01 tests | A CrewAI folder with all crewai lines removed from requirements fails | 5 | TODO | |
 | S01-125 | S01 tests | An old export with another spec hash fails | 5 | TODO | |
-| S01-126 | S01 tests | "Build it in n8n" with login choice python asks nothing and builds Python; shown line says "from your login" | 4 | DONE | tests/internal/services/intake TestRequestNamingAnotherFrameworkIsIgnoredAndTheTargetIsTheLoginFramework, TestAStartedStageAnnouncesTheFramework |
-| S01-127 | S01 tests | Second forge login with Enter keeps the saved framework | 4 | DONE | tests/internal/cli/sharedcommands TestSecondLoginWithEnterDoesNotAskAndKeepsTheFramework |
-| S01-128 | S01 tests | Three piped lines with another framework keep it and print the message | 4 | DONE | tests/internal/cli/sharedcommands TestSecondLoginWithAnotherFrameworkKeepsItSavesModelAndExitsZero |
-| S01-129 | S01 tests | Repeat the Enter and piped-line keep tests for /login | 4 | DONE | tests/internal/cli/agentcommands TestLaterLoginBoxDoesNotAskTheFrameworkAndPrintsTheMessage |
-| S01-130 | S01 tests | A manual change in config.json works even when answers holds an older framework | 4 | DONE | tests/internal/services/shared TestTopLevelFrameworkWinsOverDifferentCopies; tests/internal/services/intake TestTheFrameworkMatrixOfConfigContractAndOldCopies |
-| S01-131 | S01 tests | After a manual change the old signature is not accepted, and design and build run again | 4 | DONE | tests/internal/services/intake TestEveryStageRefusesToStartWhenTheFrameworkWasChanged, TestFrameworkChangeServiceYesWritesTheNewTargetAndSignsAgain; tests/e2e TestResumeStartsResearchAgainAfterAYesWithTheRealBinary |
+| S01-126 | S01 tests | "Build it in n8n" with login choice python asks nothing and builds Python; shown line says "from your login" | 4 | TODO | |
+| S01-127 | S01 tests | Second forge login with Enter keeps the saved framework | 4 | TODO | |
+| S01-128 | S01 tests | Three piped lines with another framework keep it and print the message | 4 | TODO | |
+| S01-129 | S01 tests | Repeat the Enter and piped-line keep tests for /login | 4 | TODO | |
+| S01-130 | S01 tests | A manual change in config.json works even when answers holds an older framework | 4 | TODO | |
+| S01-131 | S01 tests | After a manual change the old signature is not accepted, and design and build run again | 4 | TODO | |
 | S01-132 | S01 tests | With only Python 3.15 and no uv, CrewAI stops before research; with uv and 3.12 it is found and used | 6 | TODO | |
 | S01-133 | S01 tests | FORGE_PYTHON_COMMAND pointing to 3.15 gives an error for CrewAI and works for plain Python | 6 | TODO | |
-| S01-134 | S01 tests | Editing framework in a signed intent.yaml fails the existing signature check first | 4 | DONE | tests/internal/services/intake TestEditingTheTargetOfASignedIntentFailsTheSignatureCheckFirst, TestAnEditedTargetFailsTheSignatureCheckFirst |
+| S01-134 | S01 tests | Editing framework in a signed intent.yaml fails the existing signature check first | 4 | TODO | |
 | S01-135 | S01 tests | Each strategy builds the demo design without calling another strategy | 17 | TODO | |
-| S01-136 | S01 tests | An old intent without target still loads with the same hash | 4 | DONE | tests/internal/services/intake TestIntentWithoutTargetKeepsItsHashAndItsSignature |
+| S01-136 | S01 tests | An old intent without target still loads with the same hash | 4 | TODO | |
 | S01-137 | S01 done when | The news email request gives a working product in all six frameworks | 23 | TODO | |
 | S01-138 | S01 done when | No stage can finish without a saved framework_check result | 5 | TODO | |
 | S01-139 | S01 done when | A forced mismatch at each stage in the table stops the run | 5 | TODO | |
@@ -396,24 +396,24 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S04-069 | S04 done when | No silent period is longer than 15 seconds | 13 | TODO | |
 | S04-070 | S04 done when | Research plus checking takes under 3 minutes | 29 | TODO | |
 | S05-001 | S05 part A how it works 1 | Forge makes one design for the user's framework, starting from the template (S04) | 12 | TODO | |
-| S05-002 | S05 part A how it works 2 | Normal code checks the design against a rule list that includes everything the builder will refuse later | 8 | DONE | tests/internal/services/build TestLintAndBuildAgreeOnChangedDesigns (in tests/internal/app, about 1,100 changed designs), TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles; tests/internal/services/lintrules TestNewLintRulesEndsWithTheCanBeBuiltRule |
+| S05-002 | S05 part A how it works 2 | Normal code checks the design against a rule list that includes everything the builder will refuse later | 8 | TODO | |
 | S05-003 | S05 part A how it works 3 | A reviewer looks for other serious problems | 26 | TODO | |
 | S05-004 | S05 part A how it works 4 | Forge repairs only the wrong part and does not write the whole design again | 25 | TODO | |
 | S05-005 | S05 part A how it works 5 | User sees a short story of the workflow and accepts it or changes it | 12 | TODO | |
 | S05-006 | S05 part A example | Output shows the flow story, the framework note and a line like checks 17 of 17 passed with the approval rule kept | 12 | TODO | |
-| S05-007 | S05 part A problems table | Approve every email becoming first 3 is refused | 25 | TODO | |
+| S05-007 | S05 part A problems table | Approve every email becoming first 3 is refused | 12 | TODO | |
 | S05-008 | S05 part A problems table | A news step without an address is refused | 25 | TODO | |
 | S05-009 | S05 part A problems table | An approval screen with nothing to read is refused | 25 | TODO | |
 | S05-010 | S05 part A problems table | Two serious review problems are repaired or shown to the user instead of ignored | 26 | TODO | |
 | S05-011 | S05 part A problems table | A step the framework cannot do is found at design time instead of at the end | 25 | TODO | |
 | S05-012 | S05 part A problems table | A summary one character too long is shortened instead of rewriting the whole design | 25 | TODO | |
-| S05-013 | S05 part A problems table | A name the builder refuses such as digest instead of Digest is corrected automatically | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesRenamesTheKeyAndEveryUse, TestRunDesignCorrectsSchemaNamesWithoutAnotherModelCall; tests/internal/services/monitor TestUpdateCorrectsSchemaNamesWithoutAnotherModelCall |
+| S05-013 | S05 part A problems table | A name the builder refuses such as digest instead of Digest is corrected automatically | 8 | TODO | |
 | S05-014 | S05 part A later change | The chat suggests a small design change, shows it, and saves only after the user says yes | 26 | TODO | |
 | S05-015 | S05 part A later change | The suggestion output shows minus and plus lines, says all checks pass and rules stay the same, and asks yes or no | 26 | TODO | |
 | S05-016 | S05 part A later change | The chat can change only the design this way, never any file; it can never remove the approval or change the recipient | 26 | TODO | |
 | S05-017 | S05 part A unchanged | Saying show me alternatives still gives more designs | 12 | TODO | |
 | S05-018 | S05 part A unchanged | The final decision is the user's | 12 | TODO | |
-| S05-019 | S05 part B step 1 | Give the designer only blocks ready for the chosen framework plus the S01 framework page | 16 | TODO | |
+| S05-019 | S05 part B step 1 | Give the designer only blocks ready for the chosen framework plus the S01 framework page | 12 | TODO | |
 | S05-020 | S05 part B step 1 | Run the framework validator before and after the design phase | 12 | TODO | |
 | S05-021 | S05 part B step 1 | Allow 1 to 3 variants with 1 as default in the pipeline, the agent tool and the internal forge design command | 12 | TODO | |
 | S05-022 | S05 part B step 1 | Replace fixed per-letter approval styles; every variant gets the approval line of the signed level | 12 | TODO | |
@@ -436,14 +436,14 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-039 | S05 part B step 3 | Rule L0-14 test_data refuses a check without good and bad examples or with a path nobody creates | 25 | TODO | |
 | S05-040 | S05 part B step 3 | Rule L0-15 trigger_output refuses a trigger promising fields the runtime does not give | 25 | TODO | |
 | S05-041 | S05 part B step 3 | Rule L0-16 truthful_effects refuses a step with effects none whose block writes or logs, using the block catalogue not text matching | 25 | TODO | |
-| S05-042 | S05 part B step 3 | Rule L0-17 can_be_built refuses everything the builder of the chosen framework would refuse | 8 | DONE | TestCanBeBuiltRuleReportsEveryProblemOfTheChosenFramework, TestCanBeBuiltRuleReportsAnUnknownFrameworkAsAFinding, TestCanBeBuiltRuleWithoutACheckerFailsClosed; tests/internal/app TestTheWiredAppLintsWithTheRealBuildCheckOfTheChosenFramework |
-| S05-043 | S05 part B step 3 | One CheckSpec function per framework returns all problems, writes nothing and starts no program; used by both lint and builder | 8 | DONE | tests/internal/services/build TestCheckSpecForFrameworkWritesNothingAndStartsNothing, TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles (six targets), TestCheckSpecForFrameworkAddsTheTypeScriptProblemsOnce |
-| S05-044 | S05 part B step 3 | Add CheckSpec to the CompileTarget interface | 8 | DONE | CompileTarget.CheckSpec in internal/types/compile_target.go; tests/internal/services/build TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles calls it on all six targets |
-| S05-045 | S05 part B step 3 | Move existing checks of compile-target/definitions and agent-sdk/guards.go into CheckSpec; Compile calls it first | 8 | DONE | tests/internal/services/build TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles (Compile refuses with the text of CheckSpec), TestCheckSpecRefusesTwoAgentsAndAnApprovalForTheAgentSDKTarget, TestCheckSpecReportsEveryProblemOfTheAgentSDKTargetInAFixedOrder |
-| S05-046 | S05 part B step 3 | CheckSpec returns all problems, not only the first | 8 | DONE | tests/internal/services/build TestCheckSpecReportsEveryProblemOfTheTypeScriptTargetInAFixedOrder, TestCheckSpecReportsEveryProblemOfTheAgentSDKTargetInAFixedOrder, TestCheckSpecReportsEveryProblemOfTheN8nTargetInAFixedOrder |
-| S05-047 | S05 part B step 3 | Lint reaches CheckSpec through an interface in internal/types wired in app.go so design imports no later phase | 8 | DONE | tests/internal/app TestTheWiredAppLintsWithTheRealBuildCheckOfTheChosenFramework, TestLintThroughTheAppRunsAllTenRules; the import order rule of make lint passes (0 issues at dea7c576) |
-| S05-048 | S05 part B step 3 | CheckSpec runs for each design before the user sees it and again in lint_spec | 8 | DONE | tests/internal/app TestTheWiredAppLintsWithTheRealBuildCheckOfTheChosenFramework (both lint services of the app); tests/internal/services/design TestProposalWithClashingSchemaNamesGoesToTheRepair, TestLintRepairAnswerGetsItsSchemaNamesCorrected |
-| S05-049 | S05 part B step 3 | If the build refuses a design that passed, say it is a Forge bug and do not ask the user to edit the design | 8 | DONE | tests/internal/services/build TestBuildRefusalAfterAPassedCheckSaysItIsAForgeBug, TestBuildRefusalOfADesignThatFailedTheCheckIsNotAForgeBug, TestCompileCallsOnlyAMissedRefusalAForgeBug |
+| S05-042 | S05 part B step 3 | Rule L0-17 can_be_built refuses everything the builder of the chosen framework would refuse | 8 | TODO | |
+| S05-043 | S05 part B step 3 | One CheckSpec function per framework returns all problems, writes nothing and starts no program; used by both lint and builder | 8 | TODO | |
+| S05-044 | S05 part B step 3 | Add CheckSpec to the CompileTarget interface | 8 | TODO | |
+| S05-045 | S05 part B step 3 | Move existing checks of compile-target/definitions and agent-sdk/guards.go into CheckSpec; Compile calls it first | 8 | TODO | |
+| S05-046 | S05 part B step 3 | CheckSpec returns all problems, not only the first | 8 | TODO | |
+| S05-047 | S05 part B step 3 | Lint reaches CheckSpec through an interface in internal/types wired in app.go so design imports no later phase | 8 | TODO | |
+| S05-048 | S05 part B step 3 | CheckSpec runs for each design before the user sees it and again in lint_spec | 8 | TODO | |
+| S05-049 | S05 part B step 3 | If the build refuses a design that passed, say it is a Forge bug and do not ask the user to edit the design | 8 | TODO | |
 | S05-050 | S05 part B step 3 | Strengthen L0-02: reading an optional field is an error when the reader has no default | 25 | TODO | |
 | S05-051 | S05 part B step 3 | A binding may mark optional with a trailing question mark such as send.out.error? and the runtime passes null | 25 | TODO | |
 | S05-052 | S05 part B step 4 | Move everything code can check (model names, edges, bindings, rate-limit links) out of the reviewer rubric into lint | 26 | TODO | |
@@ -455,10 +455,10 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-058 | S05 part B step 4 | Record the reversal of decision D08 in this feature's decisions.md with the reason | 26 | TODO | |
 | S05-059 | S05 part B step 5 | Too-long summary is cut at a sentence end in Go, full text kept in the variant file, never resent to the model | 25 | TODO | |
 | S05-060 | S05 part B step 5 | Other text limits use the same cut rule; structural errors still go back to the model | 25 | TODO | |
-| S05-061 | S05 part B step 5 | Go normalises schema names (digest to Digest, news_item to NewsItem) and updates every reference in the same step | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesRenamesTheKeyAndEveryUse, TestNormalizeSchemaNamesDoesNotChangeItsInput, TestNormalizeSchemaNamesLeavesCorrectNamesUntouched |
-| S05-062 | S05 part B step 5 | The name form is used by all six frameworks | 8 | DONE | tests/internal/services/build TestCheckSpecRefusesASchemaNameTheGeneratedCodeUses, TestLintAndBuildAgreeOnChangedDesigns (in tests/internal/app); tests/internal/services/design TestNormalizeSchemaNamesAvoidsNamesOfTheGeneratedCode |
-| S05-063 | S05 part B step 5 | If two names would become equal, report it and change nothing | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesReportsTwoNamesThatWouldBecomeEqual, TestProposalWithClashingSchemaNamesGoesToTheRepair |
-| S05-064 | S05 part B step 5 | Name correction needs no model call and no question and is shown as one line | 8 | DONE | tests/internal/services/design TestRunDesignCorrectsSchemaNamesWithoutAnotherModelCall, TestDescribeSchemaRenamesGivesOneLine; tests/internal/cli/designcommands TestDesignCommandPrintsTheSchemaRenameLineOnlyWhenNoQuestionWasAsked |
+| S05-061 | S05 part B step 5 | Go normalises schema names (digest to Digest, news_item to NewsItem) and updates every reference in the same step | 8 | TODO | |
+| S05-062 | S05 part B step 5 | The name form is used by all six frameworks | 8 | TODO | |
+| S05-063 | S05 part B step 5 | If two names would become equal, report it and change nothing | 8 | TODO | |
+| S05-064 | S05 part B step 5 | Name correction needs no model call and no question and is shown as one line | 8 | TODO | |
 | S05-065 | S05 part B step 5 | Repairs return a patch (changes list) not the whole design | 25 | TODO | |
 | S05-066 | S05 part B step 5 | Supported patch operations: set, remove, add_node, remove_node, add_edge, remove_edge | 25 | TODO | |
 | S05-067 | S05 part B step 5 | Go applies a patch all or none, then runs every check again | 25 | TODO | |
@@ -510,10 +510,10 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-113 | S05 tests crewai | Every spec CheckSpec accepts also compiles for CrewAI, run with all example designs | 20 | TODO | |
 | S05-114 | S05 tests langgraph | Every spec CheckSpec accepts also compiles for LangGraph, run with all example designs | 21 | TODO | |
 | S05-115 | S05 tests agent-sdk | Every spec CheckSpec accepts also compiles for Agent SDK, run with all example designs | 22 | TODO | |
-| S05-116 | S05 tests | digest used by three steps becomes Digest everywhere without a model call | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesRenamesTheKeyAndEveryUse (digest in three steps), TestRunDesignCorrectsSchemaNamesWithoutAnotherModelCall |
-| S05-117 | S05 tests | digest together with Digest is reported | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesReportsTwoNamesThatWouldBecomeEqual |
-| S05-118 | S05 tests | Three wrong parts give three problems at once | 8 | DONE | tests/internal/services/build TestCheckSpecReportsEveryProblemOfTheTypeScriptTargetInAFixedOrder |
-| S05-119 | S05 tests | on_fail tell the owner fails lint, not the build | 8 | DONE | tests/internal/app TestTheWiredAppLintsWithTheRealBuildCheckOfTheChosenFramework (tell the owner); tests/internal/services/build TestEveryTargetRefusesAnOnFailTextWithoutAKnownForm |
+| S05-116 | S05 tests | digest used by three steps becomes Digest everywhere without a model call | 8 | TODO | |
+| S05-117 | S05 tests | digest together with Digest is reported | 8 | TODO | |
+| S05-118 | S05 tests | Three wrong parts give three problems at once | 8 | TODO | |
+| S05-119 | S05 tests | on_fail tell the owner fails lint, not the build | 8 | TODO | |
 | S05-120 | S05 tests | repair_spec refuses to remove the approval | 26 | TODO | |
 | S05-121 | S05 tests | repair_spec refuses to change the recipient | 26 | TODO | |
 | S05-122 | S05 tests | repair_spec refuses to accept a path | 26 | TODO | |
@@ -525,7 +525,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-128 | S05 done when | The demo request gives one design that passes lint with at most one patch round | 25 | TODO | |
 | S05-129 | S05 done when | No design can be weaker than the signed approval level | 25 | TODO | |
 | S05-130 | S05 done when | Every rule above has one failing and one passing example | 25 | TODO | |
-| S05-131 | S05 done when | No design that passed lint is refused by the builder | 8 | DONE | tests/internal/services/build TestLintAndBuildAgreeOnChangedDesigns (in tests/internal/app), TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles; older designs: tests/e2e TestAnOldProjectWithARecordSchemaBuildsAndReinstallsWithTheRealBinary |
+| S05-131 | S05 done when | No design that passed lint is refused by the builder | 8 | TODO | |
 | S05-132 | S05 done when | A small design error is repaired with one yes and without a new design | 26 | TODO | |
 | S06-001 | S06 part A how it works 1 | Before details are written Forge runs the whole chain once with sample data so broken connections show in the first minute | 18 | TODO | |
 | S06-002 | S06 part A how it works 2 | After each finished step the whole chain is run again | 18 | TODO | |
@@ -541,7 +541,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S06-012 | S06 part A proof sheet | Proof sheet row: 24 hours passed with 24 of 24 | 18 | TODO | |
 | S06-013 | S06 part A proof sheet | Proof sheet row: one real email to the user shows not done yet and says send one test | 18 | TODO | |
 | S06-014 | S06 part A proof sheet | A test that did not run says not done and is never shown as passed | 18 | TODO | |
-| S06-015 | S06 part A what you will see | A failed simulation says Failed 0 of 24 runs worked and names the first problem step and cause | 3 | DONE | tests/internal/cli/simulatecommands/simulate_command_honest_test.go TestSimulateCommandShowsZeroOfTwentyFourAndTheHarnessExitCode; tests/internal/services/simulate/simulation_honest_test.go TestSimulatePhaseErrorNamesTheFirstProblem |
+| S06-015 | S06 part A what you will see | A failed simulation says Failed 0 of 24 runs worked and names the first problem step and cause | 3 | TODO | |
 | S06-016 | S06 part A what you will see | An approved email is exactly the email that is sent | 14 | TODO | |
 | S06-017 | S06 part A unchanged | A real email needs the user's clear yes and goes only to the user | 18 | TODO | |
 | S06-018 | S06 part A unchanged | Forge does not test speed or heavy use | 18 | TODO | |
@@ -568,13 +568,13 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S06-039 | S06 part B part 1 step 7 | Save the approval payload with a SHA-256 hash | 14 | TODO | |
 | S06-040 | S06 part B part 1 step 7 | The sending step must use the same payload; if the hash differs stop with approval_mismatch | 14 | TODO | |
 | S06-041 | S06 part B part 1 | Update runtime/, project/src/forge/, the Python runtime, their tests and golden files together; make test-runtime covers them | 14 | TODO | |
-| S06-042 | S06 part B part 2 | Add fourth built-in check runs_succeed: every planned run without an injected fault must succeed | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'one failed planned run among 24 still fails the simulation', 'failures only in runs with injected faults still complete with exit 0'; tests/internal/services/simulate/simulation_honest_test.go TestSimulateCompletedLabelWithAFailedPlannedRunStillFailsRunsSucceed |
-| S06-043 | S06 part B part 2 | A run waiting for approval is counted separately; in simulation decideApproval answers so waiting is also a failure | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'an unanswered approval is counted apart and the simulation exits 4', 'an approved approval is not counted as waiting'; tests/internal/services/simulate/simulation_honest_test.go TestSimulateManyFailureReasonsAreCutAndApprovalsAreCounted |
-| S06-044 | S06 part B part 2 | Write status failed when runs_succeed fails | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'a workflow whose steps always fail exits 4 with status failed' |
-| S06-045 | S06 part B part 2 | Generated project returns new exit code 4 for ran but runs failed | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'a workflow whose steps always fail exits 4 with status failed' |
-| S06-046 | S06 part B part 2 | Map exit code 4 to a normal failure in describeSimulationHarnessProblem while exit 1 stays aborted; update both sides in one change | 3 | DONE | tests/internal/services/simulate/simulation_honest_test.go TestSimulatePhaseExitFourIsANormalPhaseFailure, TestSimulateExitCodesOneTwoAndOthersKeepTheirMeaning |
-| S06-047 | S06 part B part 2 | Put the first failure in the message: step, error code and text | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'a reported step failure gives the failure its step, code and text'; tests/internal/services/simulate/simulation_honest_test.go TestSimulateExitFourWithMatchingSummaryFailsRunsSucceedAndNamesTheFirstProblem |
-| S06-048 | S06 part B part 2 | Group equal failures such as 24 runs failed for the same reason | 3 | DONE | tests/internal/services/simulate/simulation_honest_test.go TestSimulateTwoFailureReasonsGiveTwoGroups |
+| S06-042 | S06 part B part 2 | Add fourth built-in check runs_succeed: every planned run without an injected fault must succeed | 3 | TODO | |
+| S06-043 | S06 part B part 2 | A run waiting for approval is counted separately; in simulation decideApproval answers so waiting is also a failure | 3 | TODO | |
+| S06-044 | S06 part B part 2 | Write status failed when runs_succeed fails | 3 | TODO | |
+| S06-045 | S06 part B part 2 | Generated project returns new exit code 4 for ran but runs failed | 3 | TODO | |
+| S06-046 | S06 part B part 2 | Map exit code 4 to a normal failure in describeSimulationHarnessProblem while exit 1 stays aborted; update both sides in one change | 3 | TODO | |
+| S06-047 | S06 part B part 2 | Put the first failure in the message: step, error code and text | 3 | TODO | |
+| S06-048 | S06 part B part 2 | Group equal failures such as 24 runs failed for the same reason | 3 | TODO | |
 | S06-049 | S06 part B part 3 | After compiling and before the builder writes anything create example data for each step from its schema | 18 | TODO | |
 | S06-050 | S06 part B part 3 | For known blocks use the example shipped with the block | 18 | TODO | |
 | S06-051 | S06 part B part 3 | Run the workflow once with stub steps returning the examples, testing only bindings, edges, routes and approval, at no token cost | 18 | TODO | |
@@ -615,7 +615,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S06-086 | S06 part B risk | Saved step outputs stay in .forge outside git and follow the S08 cleanup rule | 14 | TODO | |
 | S06-087 | S06 part B open question | Decide: if nothing new in an hour send no email; suggested answer yes send nothing | 18 | TODO | |
 | S06-088 | S06 tests | The demo spec fails in Part 3 with fetch_news named and zero builder calls | 18 | TODO | |
-| S06-089 | S06 tests | A workflow whose steps always fail gives exit 4, 0 of 24 and a failed phase | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'a workflow whose steps always fail exits 4 with status failed', 'the printed line of a failed simulation says 0 of 24 runs worked'; tests/internal/services/simulate/simulation_honest_test.go TestSimulatePhaseExitFourIsANormalPhaseFailure |
+| S06-089 | S06 tests | A workflow whose steps always fail gives exit 4, 0 of 24 and a failed phase | 3 | TODO | |
 | S06-090 | S06 tests | Every scenario gives the same result in the Node and the Python runner | 18 | TODO | |
 | S06-091 | S06 tests | A CrewAI product whose AI step does not call CrewAI fails the proof | 20 | TODO | |
 | S06-092 | S06 tests | Approve, change the saved payload, resume gives approval_mismatch | 14 | TODO | |
@@ -630,7 +630,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S06-101 | S06 done when crewai | Demo workflow passes every proof sheet row except the real email in CrewAI | 20 | TODO | |
 | S06-102 | S06 done when langgraph | Demo workflow passes every proof sheet row except the real email in LangGraph | 21 | TODO | |
 | S06-103 | S06 done when agent-sdk | Demo workflow passes every proof sheet row except the real email in Agent SDK | 22 | TODO | |
-| S06-104 | S06 done when | No phase reports success when a planned run failed | 3 | DONE | tests/internal/services/simulate/simulation_honest_test.go TestSimulateCompletedLabelWithAFailedPlannedRunStillFailsRunsSucceed; internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'a simulation in which no run worked fails even when every failure had a fault' |
+| S06-104 | S06 done when | No phase reports success when a planned run failed | 3 | TODO | |
 | S06-105 | S06 done when | A new check step needs no hand-written file | 15 | TODO | |
 | S07-001 | S07 part A how it works 1 | The model gets one small task, a sample input, a sample output and the tests | 30 | TODO | |
 | S07-002 | S07 part A how it works 2 | The model writes in the framework's language: Python for Python, CrewAI and LangGraph; TypeScript for TypeScript and Agent SDK | 30 | TODO | |
@@ -728,36 +728,36 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S07-094 | S07 done when | The demo build has 0 denied tool calls | 30 | TODO | |
 | S07-095 | S07 done when | At least 80 percent of failed steps in the bench are repaired without a person | 30 | TODO | |
 | S07-096 | S07 done when | No prompt is over its size limit | 30 | TODO | |
-| S08-001 | S08 section 1 step 1 | Fetch model prices from OpenRouter public list at login, refresh weekly, save id/input/output/cache prices with date in ~/.forge/cache/model_prices.json | 1 | DONE | tests/internal/services/shared/model_price_service_test.go TestRefreshModelPricesSavesTheListAndTheLookupFindsIt; tests/internal/services/shared/login_service_model_prices_test.go TestLoginRefreshesTheModelPricesAfterAnAcceptedKey; tests/internal/adapters/openrouteradapters/model_price_fetcher_test.go TestFetchModelPricesReadsPerMillionPricesAndSkipsUnusableEntries |
-| S08-002 | S08 section 1 step 1 | The price request sends no project data | 1 | DONE | tests/internal/adapters/openrouteradapters/model_price_fetcher_test.go TestFetchModelPricesSendsNoKeyAndNoProjectData |
-| S08-003 | S08 section 1 step 2 | Replace cost_usd in Go adapter: PriceUsage with the real model's price | 1 | DONE | tests/internal/services/shared TestRunsAndSpansArePricedWithPriceUsage, TestTheMonthlyProjectionIsPricedWithPriceUsage, TestPriceReportedUsageUsesTheRecordedCostOfHelperCalls |
-| S08-004 | S08 section 1 step 2 | Never use the SDK total_cost_usd figure for a non-Claude model | 1 | DONE | tests/internal/services/shared/run_cost_service_test.go TestPriceRunOfANonClaudeModelUsesItsOwnListPrice; tests/internal/adapters/coreadapters/sidecar_core_adapter_pricer_test.go TestRunReturnsThePricedUsage |
-| S08-005 | S08 section 1 step 2 | With no price save cost_usd null and cost_source unknown, never 0 | 1 | DONE | tests/internal/adapters/coreadapters/sidecar_core_adapter_pricer_test.go TestRunWritesNullForAnUnknownPrice; tests/internal/services/shared TestRunFinishedWithAnUnknownCostCountsTokensAndStoresNull |
-| S08-006 | S08 section 1 step 3 | Compare Forge token counts with OpenRouter's record for test calls; check helper calls, web page reading, first turns, output retries; record finding in spec | 1 | DONE | live comparison of 2026-12-17, written in specs/S08 section 1 step 3 (tokens of all 11 readable calls equal; title call, page read and output retry counted); tests/internal/services/shared/run_cost_service_test.go TestPriceRunCountsHelperModelsAndSubtractsSavedTotals |
-| S08-007 | S08 section 1 step 3 | Find why research runs show 2.4 to 3.4 times more cost than their recorded tokens explain | 1 | DONE | Cause found and recomputed from the old runs (total 4.679 USD against 1.587 from tokens; 32 web searches and 53 page reads were not in the tokens), see reviews/slice-01b-validation.md; held by tests/e2e TestHelperCallCostIsExactWhenTheSDKSendsTelemetry and tests/internal/services/shared TestPriceReportedUsageAddsTheHelperCallsOfAnEarlyEnd |
-| S08-008 | S08 section 1 step 4 | Save run_cost_usd (this run) and session_cost_usd (session total) on each event | 1 | DONE | tests/internal/services/shared TestPriceRunOfTheDemoResumedSessionSplitsRunAndSessionCost, TestRunFinishedSavesTheSourceOfTheSessionCost |
-| S08-009 | S08 section 1 step 4 | Resumed run reports own cost and session total correctly (build total subtracts earlier part, event must too) | 1 | DONE | tests/internal/services/shared TestPriceRunOfTheDemoResumedSessionSplitsRunAndSessionCost, TestStoppedRunAddsItsTokensToTheSavedSessionTotals, TestPriceReportedUsageSubtractsTheSavedSession |
-| S08-010 | S08 section 1 step 5 | Codex calls have no price: count calls and tokens and show on their own line | 2 | DONE | tests/internal/commands/cost_command_codex_test.go TestUsageSummaryShowsCodexOnItsOwnLine; tests/internal/services/shared/event_log_service_codex_test.go TestEmitCountsTheTokensOfCodexCallsOnly; reviews/slice-02a-validation-2.md status line "Codex: 15 calls, 307,500 tokens, no price" |
-| S08-011 | S08 section 1 usage type | Usage gets CostUSD pointer and CostSource (openrouter_list_price, claude_list_price, unknown); fallback allowed: keep number and use unknown as signal | 1 | DONE | tests/internal/adapters/coreadapters/sidecar_core_adapter_pricer_test.go TestRunReturnsThePricedUsage, TestRunWritesNullForAnUnknownPrice; tests/internal/services/shared TestPriceRunUsesTheReportedCost |
-| S08-012 | S08 section 1 legacy | Mark old event files cost_source legacy_sdk and do not mix them with new totals | 1 | DONE | tests/internal/repositories/sharedrepositories TestEventRepositoryReadsAnOldRunCostAsLegacy, TestUpgradeProjectStateMovesTheOldBuildCostToTheLegacyField; tests/internal/cli/sharedcommands TestStatusShowsUnknownAndLegacyBuildCostApart |
-| S08-013 | S08 section 1 limits | Spending limits must not treat unknown price as free; use a token limit when price unknown | 1 | DONE | tests/internal/services/monitor TestCheckMonitorsTripsWhenUnknownCostTokensPassTheTokenLimit, TestCheckMonitorsAddsTheKnownShareAndTheUnpricedTokenShare; tests/internal/services/deploy TestEvaluateShipRuleDoesNotTakeAnUnknownCostAsFree |
-| S08-014 | S08 section 2 bullet 1 | Send events when they happen; parallel workers share one sink with one writer | 2 | DONE | tests/internal/services/research/research_facet_service_live_events_test.go TestRunFacetsSendsWorkerEventsToTheSinkWhileTheWorkersStillRun; tests/internal/services/shared/event_log_service_live_events_test.go TestEmitFromParallelWorkersGivesUniqueRisingSeqAndDifferentTimes |
-| S08-015 | S08 section 2 bullet 2 | Every event gets seq, phase and elapsed_ms; keep old fields; raise event schema version | 2 | DONE | tests/internal/services/shared/event_log_service_live_events_test.go TestEmitWritesVersionTwoWithTheOldFieldsAndTheNewOnes, TestEmitStampsTheTimeSinceTheRunStarted, TestEmitStampsTheCurrentPhase |
-| S08-016 | S08 section 2 event types | New event types phase_started and phase_finished (result, time) | 2 | DONE | tests/internal/services/shared/event_emitting_phase_service_test.go TestPhaseServiceEmitsStartedAndFinishedWithTheDuration, TestPhaseServiceEmitsFinishedWithResultFailedWhenThePhaseIsBlocked |
+| S08-001 | S08 section 1 step 1 | Fetch model prices from OpenRouter public list at login, refresh weekly, save id/input/output/cache prices with date in ~/.forge/cache/model_prices.json | 1 | TODO | |
+| S08-002 | S08 section 1 step 1 | The price request sends no project data | 1 | TODO | |
+| S08-003 | S08 section 1 step 2 | Replace cost_usd in Go adapter: PriceUsage with the real model's price | 1 | TODO | |
+| S08-004 | S08 section 1 step 2 | Never use the SDK total_cost_usd figure for a non-Claude model | 1 | TODO | |
+| S08-005 | S08 section 1 step 2 | With no price save cost_usd null and cost_source unknown, never 0 | 1 | TODO | |
+| S08-006 | S08 section 1 step 3 | Compare Forge token counts with OpenRouter's record for test calls; check helper calls, web page reading, first turns, output retries; record finding in spec | 1 | TODO | |
+| S08-007 | S08 section 1 step 3 | Find why research runs show 2.4 to 3.4 times more cost than their recorded tokens explain | 1 | TODO | |
+| S08-008 | S08 section 1 step 4 | Save run_cost_usd (this run) and session_cost_usd (session total) on each event | 1 | TODO | |
+| S08-009 | S08 section 1 step 4 | Resumed run reports own cost and session total correctly (build total subtracts earlier part, event must too) | 1 | TODO | |
+| S08-010 | S08 section 1 step 5 | Codex calls have no price: count calls and tokens and show on their own line | 2 | TODO | |
+| S08-011 | S08 section 1 usage type | Usage gets CostUSD pointer and CostSource (openrouter_list_price, claude_list_price, unknown); fallback allowed: keep number and use unknown as signal | 1 | TODO | |
+| S08-012 | S08 section 1 legacy | Mark old event files cost_source legacy_sdk and do not mix them with new totals | 1 | TODO | |
+| S08-013 | S08 section 1 limits | Spending limits must not treat unknown price as free; use a token limit when price unknown | 1 | TODO | |
+| S08-014 | S08 section 2 bullet 1 | Send events when they happen; parallel workers share one sink with one writer | 2 | TODO | |
+| S08-015 | S08 section 2 bullet 2 | Every event gets seq, phase and elapsed_ms; keep old fields; raise event schema version | 2 | TODO | |
+| S08-016 | S08 section 2 event types | New event types phase_started and phase_finished (result, time) | 2 | TODO | |
 | S08-017 | S08 section 2 event types | New event type progress (label, done, total) for long work | 2 | TODO | |
-| S08-018 | S08 section 2 event types | New event type model_call for every judge, review and helper call (role, provider, model, tokens, time, result) | 2 | DONE | tests/internal/adapters/judge_adapter_events_test.go TestEveryJudgeKindSendsExactlyOneModelCallPerCall; tests/internal/adapters/judgeadapters/event_emitting_judge_adapter_test.go TestEventEmittingJudgeSendsOneModelCallForASuccessfulCall; tests/internal/services/agent/agent_helper_model_call_test.go TestChatHelperCallsSendOneModelCallEach; tests/internal/adapters/eventadapters/event_types_v2_test.go TestModelCallWithAnUnknownCostHasANullCostNotZero |
-| S08-019 | S08 section 2 event types | New event type repair (cause, attempt) | 2 | DONE | tests/internal/services/verify/fix_loop_service_repair_event_test.go TestRunFixLoopSendsOneRepairEventPerTry; tests/internal/services/design/design_service_live_events_test.go TestProposeVariantsSendsARepairEventForABadProposal, TestProposeVariantsSendsARepairEventForALintError; tests/internal/services/monitor/update_service_repair_event_test.go TestUpdateSendsARepairEventForABadProposal; tests/internal/services/adopt/script_inference_model_call_test.go TestInferSpecFromScriptSendsOneRepairEventForTheRepair |
-| S08-020 | S08 section 2 event types | New event type waiting_for_user (question id) | 2 | DONE | tests/internal/adapters/prompteradapters/waiting_event_prompter_test.go TestWaitingEventPrompterSendsStartAndEndWithTheWaitingTime, TestWaitingEventPrompterEndsTheWaitingWhenTheQuestionIsCancelled; tests/internal/services/shared/event_log_service_live_events_test.go TestEmitAcceptsEveryNewEventTypeWithItsPayload |
+| S08-018 | S08 section 2 event types | New event type model_call for every judge, review and helper call (role, provider, model, tokens, time, result) | 2 | TODO | |
+| S08-019 | S08 section 2 event types | New event type repair (cause, attempt) | 2 | TODO | |
+| S08-020 | S08 section 2 event types | New event type waiting_for_user (question id) | 2 | TODO | |
 | S08-021 | S08 section 2 event types | New event type framework_check at start and end of each stage (stage, expected, found, source, result) | 2 | TODO | |
 | S08-022 | S08 section 2 event types | New event type tool_limit when a tool limit is reached (role, tool, count) | 2 | TODO | |
 | S08-023 | S08 section 2 bullet 4 | waiting_for_user separates waiting time from working time | 2 | TODO | |
-| S08-024 | S08 section 2 bullet 5 | Give Judge an event sink and remove discardEventSink (also the Codex judge has none) | 2 | DONE | tests/internal/adapters/judgeadapters/event_emitting_judge_adapter_test.go TestEventEmittingJudgeSendsOneModelCallForASuccessfulCall, TestEventEmittingJudgeSendsOneModelCallForAFailedCall; tests/internal/adapters/judge_adapter_events_test.go TestEveryJudgeKindSendsExactlyOneModelCallPerCall, TestAFailingJudgeStillSendsOneModelCall |
-| S08-025 | S08 section 2 bullet 6 | Send num_turns from the sidecar; extend protocol schema, both sidecars and conformance tests | 2 | DONE | tests/internal/adapters/coreadapters/sidecar_core_adapter_num_turns_test.go TestRunTakesNumTurnsFromTheSidecarResult; tests/internal/sidecar/conformance_test.go TestGoClientReplaysEveryConformanceTranscript; reviews/slice-02a-validation-2.md sidecar tests for num_turns and thinking TypeScript 12 and Python 29 passed |
-| S08-026 | S08 section 2 bullet 7 | Never save thinking text; save only its tokens, time and level | 2 | DONE | tests/internal/adapters/eventadapters/event_types_v2_test.go TestModelCallKeepsThinkingTokensAndLevelButNoThinkingText; sidecars/python/tests/test_event_mapper_thinking.py test_to_forge_events_never_puts_the_text_of_a_thinking_block_into_any_event; reviews/slice-02a-validation-2.md sidecar tests for num_turns and thinking TypeScript 12 and Python 29 passed |
+| S08-024 | S08 section 2 bullet 5 | Give Judge an event sink and remove discardEventSink (also the Codex judge has none) | 2 | TODO | |
+| S08-025 | S08 section 2 bullet 6 | Send num_turns from the sidecar; extend protocol schema, both sidecars and conformance tests | 2 | TODO | |
+| S08-026 | S08 section 2 bullet 7 | Never save thinking text; save only its tokens, time and level | 2 | TODO | |
 | S08-027 | S08 section 2 bullet 8 | Keep the cut text in the event and save full text once in runs/run-id/texts/hash.txt | 2 | TODO | |
 | S08-028 | S08 section 2 bullet 8 | Long text passes the same secret removal before saving in event and text file | 2 | TODO | |
 | S08-029 | S08 section 2 bullet 9 | Heartbeat: after 15 seconds without an event show current label and elapsed time | 2 | TODO | |
-| S08-030 | S08 section 2 research events | Research events are no longer held back until the end (forwardFacetEvents) | 2 | DONE | tests/internal/services/research/research_facet_service_live_events_test.go TestRunFacetsSendsWorkerEventsToTheSinkWhileTheWorkersStillRun, TestRunFacetsKeepsEveryWorkerEventAndLogsNoDroppedWarning |
+| S08-030 | S08 section 2 research events | Research events are no longer held back until the end (forwardFacetEvents) | 2 | TODO | |
 | S08-031 | S08 section 3 layout | New .forge layout: config.json, intent.yaml, spec.yaml, research.md, state.json, credentials.json, runs/run-id/ (summary.json, events.jsonl, proof.json, work/), cache/ | 31 | TODO | |
 | S08-032 | S08 section 3 bullet 1 | Move files through repositories only; read new path first then old; write only to new path | 31 | TODO | |
 | S08-033 | S08 section 3 bullet 2 | Keep judge/, acceptance/ and sessions/ where the tool gate expects them, or change gate rules in same commit with tests | 31 | TODO | |
@@ -795,15 +795,15 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S08-065 | S08 section 4 bullet 9 | Run for two or three cheap models and one strong one; output a table of which model works for which job (S07 uses it) | 9 | TODO | |
 | S08-066 | S08 section 4 bullet 10 | Bench never runs in make verify; make verify uses recorded answers and checks the scoring | 9 | TODO | |
 | S08-067 | S08 section 4 baseline | Run a baseline of the 10 requests before building the other specs | 9 | TODO | |
-| S08-068 | S08 tests | Test: finished CrewAI step with 0 tokens stored as unknown, not free | 1 | DONE | internal/assets/python/tests/test_span_cost_source.py test_a_crewai_model_call_with_0_tokens_is_unknown_in_the_trace; tests/internal/services/shared/span_cost_test.go TestPriceSpanNeverMakesACallFree |
-| S08-069 | S08 tests | Test: Qwen tokens with known price give that price not Opus; unknown model gives unknown | 1 | DONE | tests/internal/services/shared TestPriceRunOfANonClaudeModelUsesItsOwnListPrice, TestProjectMonthlyCostPricesAQwenModelFromTheOpenRouterList |
-| S08-070 | S08 tests | Test: resumed run shows own cost and session total using demo a and a-lint-repair numbers | 1 | DONE | tests/internal/services/shared/run_cost_service_test.go TestPriceRunOfTheDemoResumedSessionSplitsRunAndSessionCost |
-| S08-071 | S08 tests | Test: two parallel workers produce ordered seq values and different times | 2 | DONE | tests/internal/services/shared/event_log_service_live_events_test.go TestEmitFromParallelWorkersGivesUniqueRisingSeqAndDifferentTimes; reviews/slice-02a-validation-2.md full run 145 events no gap |
+| S08-068 | S08 tests | Test: finished CrewAI step with 0 tokens stored as unknown, not free | 1 | TODO | |
+| S08-069 | S08 tests | Test: Qwen tokens with known price give that price not Opus; unknown model gives unknown | 1 | TODO | |
+| S08-070 | S08 tests | Test: resumed run shows own cost and session total using demo a and a-lint-repair numbers | 1 | TODO | |
+| S08-071 | S08 tests | Test: two parallel workers produce ordered seq values and different times | 2 | TODO | |
 | S08-072 | S08 tests | Test: a 30-second silent call produces at least one heartbeat | 2 | TODO | |
 | S08-073 | S08 tests | Test: an old .forge folder loads and next write uses the new layout | 31 | TODO | |
 | S08-074 | S08 tests | Test: cleanup never removes a deployed run | 31 | TODO | |
 | S08-075 | S08 tests | Test: a secret in a long text is removed in both the event and the text file | 2 | TODO | |
-| S08-076 | S08 done when | Forge cost for five test calls within 5 percent of OpenRouter's record | 1 | DONE | Five live page reads cost 0.003557510 USD by Forge and by the record of OpenRouter, difference 0 (progress.md, slice 1b); offline: tests/e2e TestHelperCallCostIsExactWhenTheSDKSendsTelemetry, TestHelperCallCostStaysAnEstimateWithoutTheRecordOrTheTelemetry |
+| S08-076 | S08 done when | Forge cost for five test calls within 5 percent of OpenRouter's record | 1 | TODO | |
 | S08-077 | S08 done when | No silence longer than 15 seconds in the demo request | 2 | TODO | |
 | S08-078 | S08 done when | Baseline of 10 requests exists with its numbers saved in the feature folder | 9 | TODO | |
 | S09-001 | S09 step 1 | model_call event gains thinking_ms, thinking_tokens (or unknown), answer_tokens, thinking_level | 11 | TODO | |
@@ -1008,7 +1008,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S06-107 | S06 part B correction | Examples given by name are no longer created with inputs null (caseFixtureStub, mutantFixtureStub) | 15 | TODO | |
 | S06-108 | S06 part B correction | Examples given by path are now created | 15 | TODO | |
 | S06-109 | S06 part B correction | A check step that lists no bad examples no longer fails its first build | 15 | TODO | |
-| S06-110 | S06 part B part 2 | Exit 1 from the generated project still means aborted (infrastructure error) | 3 | DONE | tests/internal/services/simulate/simulation_honest_test.go TestSimulateExitCodesOneTwoAndOthersKeepTheirMeaning |
+| S06-110 | S06 part B part 2 | Exit 1 from the generated project still means aborted (infrastructure error) | 3 | TODO | |
 | S06-111 | S06 part B part 5 | ProofOutcome reports what the product tried to do (sends, failure logs), so each scenario can be judged | 18 | TODO | |
 | S06-112 | S06 part B part 5 | The one real test never runs in headless mode | 18 | TODO | |
 | S07-097 | S07 part B facts | Python step code is written directly in Python and run against Python tests, not ported from TypeScript (portOneBody) | 30 | TODO | |
@@ -1018,7 +1018,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S07-101 | S07 part B step 6 | A headless run uses the stronger model only with an explicit setting | 30 | TODO | |
 | S07-102 | S07 part B step 3 | An environment cause never changes code (own test) | 30 | TODO | |
 | S07-103 | S07 part B step 3 | Environment retry-once is limited to process start, timeout and network; a missing package or version stops at once | 30 | TODO | |
-| S08-079 | S08 part A how it works 2 | When the price is unknown the cost shown to the user says unknown, not $0 | 1 | DONE | tests/internal/commands/cost_command_test.go TestUsageSummaryNeverShowsZeroForAnUnknownCost; TestStatusMarksAnEstimateAndAnUnknownCostWithoutTokens, TestBuildCommandShowsAnUnknownCost, TestNewCommandShowsAnUnknownCost, TestLogsCommandShowsAnUnknownSpanCost, TestBenchScoreCommandShowsUnknownAndLegacyCost in tests/internal/cli |
+| S08-079 | S08 part A how it works 2 | When the price is unknown the cost shown to the user says unknown, not $0 | 1 | TODO | |
 | S08-080 | S08 part A example | The live status line shows phase, label, elapsed seconds and running total cost | 2 | TODO | |
 | S08-081 | S08 part A example | The status shows the framework line, for example crewai = crewai, ok | 5 | TODO | |
 | S08-082 | S08 part A example | Bench compare prints a before and after score table (right framework, whole workflow works, web actions average) | 9 | TODO | |
@@ -1026,9 +1026,9 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S08-084 | S08 part B order | Build order: section 1, section 2, section 4 baseline, section 3 | 9 | TODO | |
 | S08-085 | S08 part B risk | Both old and new .forge paths are read for two releases | 31 | TODO | |
 | S08-086 | S08 part B open question | Keep full logs of the last 10 runs (approved: yes) | 31 | TODO | |
-| S08-087 | S08 tests | An unknown model gives unknown (split from S08-069) | 1 | DONE | tests/internal/services/shared/run_cost_service_test.go TestPriceRunWithoutAPriceOrTokensIsUnknown |
-| S08-088 | S08 section 1 step 1 | Prices are refreshed weekly (split from S08-001) | 1 | DONE | tests/internal/services/shared/model_price_service_test.go TestRefreshModelPricesIfStaleFetchesOnlyAfterSevenDays; tests/internal/services/agent/agent_model_prices_test.go TestRunTurnRefreshesOldModelPricesOnTheFirstTurnOnly |
-| S08-089 | S08 section 2 | The event schema version is raised and old event fields stay (split from S08-015) | 2 | DONE | tests/internal/adapters/eventadapters/event_types_v2_test.go TestCurrentEventSchemaVersionIsTwo, TestJSONLEventSinkReplacementEventHasTheCurrentVersion; tests/internal/services/shared/event_log_service_live_events_test.go TestEmitWritesVersionTwoWithTheOldFieldsAndTheNewOnes |
+| S08-087 | S08 tests | An unknown model gives unknown (split from S08-069) | 1 | TODO | |
+| S08-088 | S08 section 1 step 1 | Prices are refreshed weekly (split from S08-001) | 1 | TODO | |
+| S08-089 | S08 section 2 | The event schema version is raised and old event fields stay (split from S08-015) | 2 | TODO | |
 | S08-090 | S08 section 4 | New bench request: news email in all six frameworks | 9 | TODO | |
 | S08-091 | S08 section 4 | New bench request: one webhook | 9 | TODO | |
 | S08-092 | S08 section 4 | New bench request: one with a vague source, scored for questioning | 9 | TODO | |
@@ -1071,8 +1071,8 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S11-060 | S11 tests | Node missing gives one item | 7 | TODO | |
 | S11-061 | S11 tests | Node 20 gives one wrong_version item | 7 | TODO | |
 | S11-062 | S11 tests | Helper folder missing gives one item | 7 | TODO | |
-| S01-143 | S01 step 1 | After re-signing for a changed framework, the old product folder is kept | 4 | DONE | tests/internal/services/intake TestFrameworkChangeServiceYesWritesTheNewTargetAndSignsAgain |
-| S01-144 | S01 step 1 | After re-signing, research answers about the old framework are not used | 4 | DONE | tests/internal/services/research TestLoadOrAnalyzeGapsReusesOnlyGapsOfTheSignedFramework, TestRunFacetsStartsAgainForAnotherFramework |
+| S01-143 | S01 step 1 | After re-signing for a changed framework, the old product folder is kept | 4 | TODO | |
+| S01-144 | S01 step 1 | After re-signing, research answers about the old framework are not used | 4 | TODO | |
 | S01-145 | S01 step 1 | ProductTarget.Version holds the pinned version; Hosting is this_computer, n8n_self_hosted or n8n_cloud | 4 | TODO | |
 | S01-146 | S01 step 5 CrewAI | CrewAI reports used tokens from the result (today always 0) | 20 | TODO | |
 | S01-147 | S01 step 5 Python | main.py gets a test mode next to --check and --run-once | 17 | TODO | |
@@ -1125,7 +1125,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-139 | S05 step 4 | A block on the approval rule can never be overridden | 26 | TODO | |
 | S05-140 | S05 step 4 | An override needs a typed reason saved as a gate record | 26 | TODO | |
 | S05-141 | S05 step 5 | Patch operations set, remove, add_node, remove_node, add_edge and remove_edge each work and are tested | 25 | TODO | |
-| S05-142 | S05 step 3 | Compile calls CheckSpec first | 8 | DONE | tests/internal/services/build TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles, TestBuildRefusalAfterAPassedCheckSaysItIsAForgeBug |
+| S05-142 | S05 step 3 | Compile calls CheckSpec first | 8 | TODO | |
 | S05-143 | S05 step 2 | Old specs with only when and no policy give an error at L1 | 25 | TODO | |
 | S05-144 | S05 step 2 | Old specs with only when and no policy give a warning at L2 | 25 | TODO | |
 | S05-145 | S05 step 6 | If spec.yaml was edited by hand, the next stage shows the difference | 26 | TODO | |

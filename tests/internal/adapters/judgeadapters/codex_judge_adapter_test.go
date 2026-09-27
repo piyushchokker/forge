@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"harness_cli/internal/adapters/judgeadapters"
 	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/apperrors/verifyerrors"
-	"harness_cli/internal/testutil"
 	"harness_cli/internal/types"
 )
 
@@ -64,7 +62,7 @@ func TestJudgesRejectInvalidRequests(t *testing.T) {
 			core := &codexJudgeFakeCoreAdapter{Result: codexJudgeCompletedResult(`{"score":1}`)}
 			judges := map[string]types.JudgeAdapter{
 				"codex": judgeadapters.NewCodexJudgeAdapter("codex", runner),
-				"core":  judgeadapters.NewCoreJudgeAdapter(core, codexJudgeProfile(), &testutil.RecordingEventSink{}),
+				"core":  judgeadapters.NewCoreJudgeAdapter(core, codexJudgeProfile()),
 			}
 
 			for judgeName, judge := range judges {
@@ -251,7 +249,7 @@ func TestCodexJudgeReturnsVerdictAndSummedUsage(t *testing.T) {
 		t.Errorf("unexpected result: %+v", result)
 	}
 	expectedUsage := types.Usage{Model: "codex-default", InputTokens: 2500, CacheReadTokens: 100, OutputTokens: 320, CostUSD: 0}
-	if !reflect.DeepEqual(result.Usage, expectedUsage) {
+	if result.Usage != expectedUsage {
 		t.Errorf("expected usage %+v, got %+v", expectedUsage, result.Usage)
 	}
 }
