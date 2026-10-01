@@ -14,6 +14,7 @@ The `domain-model` skill keeps this file up to date.
 | **Built, not run** | `built_not_run`: the product was built and loads, but its Python cannot import the framework or a package at the pinned version, so it never ran. The build exits with 7 and stays open: no `build_compiled` gate. It is never reported as done. | a failed build |
 | **Workflow Spec** | `spec.yaml`: a typed DAG of nodes, the source of truth for building a workflow. | a feature *spec* (`docs/features/*/specs/`) |
 | **Gate** | A point where work stops until a human approves or a check passes. Named gates: `intent_signed`, `gaps_acknowledged`, `variant_picked`, `build_compiled`, `verify_thresholds`, `simulation_accepted`, `canary_slo`. | Guard; Tool-call gate; Effect gate |
+| **Event** | One line of `.forge/events.jsonl`: one thing that happened, with its number (`seq`), phase and time. Only `EventLogService` writes it. | a log line on stderr; a line of `forge exec --json` |
 | **Guard** | A service method that enforces one business rule, such as `guardProjectDoesNotExist`. | input validation |
 | **Feature** | A unit of work on *this* repo, documented in `docs/features/<NNN>-<slug>/`. | a Forge workflow |
 | **Feature spec (Sxx)** | One buildable task of a feature, with requirements, contracts and a test plan. | Workflow Spec |

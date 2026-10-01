@@ -1270,6 +1270,7 @@ func TestInterruptDuringBuildExitsWithTheCancelledCode(t *testing.T) {
 	if !strings.Contains(statusOutput, "Running: build") {
 		t.Errorf("expected the build phase left running so forge build resumes it:\n%s", statusOutput)
 	}
+	cancelledPhasesCheckLastEnd(t, workingDirectory, "build")
 }
 
 // F13 (D115): SIGHUP (the terminal closed) during forge build cancels the command's context too, so the build ends
