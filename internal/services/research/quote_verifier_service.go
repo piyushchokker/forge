@@ -437,7 +437,6 @@ func (service *quoteVerifierService) askJudge(ctx context.Context, runID string,
 		MaterialsJSON:    materialsJSON,
 		OutputSchemaJSON: json.RawMessage(assets.QuoteSupportVerdictSchemaJSON),
 		Model:            service.settings.HelperModel,
-		Role:             types.ModelRoleQuoteVerifier,
 	})
 	if err != nil {
 		return judgedQuoteSupport{outcome: SourceOutcomeJudgeError, failure: err}
