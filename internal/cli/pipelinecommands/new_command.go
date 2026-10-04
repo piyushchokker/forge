@@ -53,7 +53,7 @@ func NewNewCommand(pipelineService types.PipelineService) *cobra.Command {
 // path), else the terminal prompter.
 func choosePipelinePrompter(command *cobra.Command, answersPath string) (types.Prompter, error) {
 	if !command.Flags().Changed(pipelineAnswersFlag) {
-		return sharedcommands.NewTerminalPrompter(command.InOrStdin(), command.OutOrStdout()), nil
+		return sharedcommands.NewTerminalPrompter(command.Context(), command.InOrStdin(), command.OutOrStdout()), nil
 	}
 	answerFilePrompter, err := prompteradapters.NewAnswerFilePrompter(answersPath)
 	if err != nil {
@@ -113,14 +113,14 @@ func formatPipelineProgressLine(eventType string, data pipelinemodels.PipelineSt
 
 // pipelineTotalCostText writes the project's cost so far.
 func pipelineTotalCostText(data pipelinemodels.PipelineStepData) string {
-	return sharedmappers.CostText(sharedmappers.CostParts{KnownUSD: data.TotalCostUSD, UnknownTokens: data.TotalUnknownCostTokens,
-		HasUnknown: data.HasUnknownCost, IsEstimate: data.CostIsEstimate})
+	return sharedmappers.CostWithCodexText(sharedmappers.CostParts{KnownUSD: data.TotalCostUSD, UnknownTokens: data.TotalUnknownCostTokens,
+		HasUnknown: data.HasUnknownCost, IsEstimate: data.CostIsEstimate}, data.TotalCodexCalls, data.TotalCodexTokens)
 }
 
 // pipelinePhaseCostText writes the cost of one phase. It is an estimate whenever the total is one.
 func pipelinePhaseCostText(data pipelinemodels.PipelineStepData) string {
-	return sharedmappers.CostText(sharedmappers.CostParts{KnownUSD: data.PhaseCostUSD, UnknownTokens: data.PhaseUnknownCostTokens,
-		HasUnknown: data.PhaseHasUnknownCost, IsEstimate: data.CostIsEstimate && data.PhaseCostUSD > 0})
+	return sharedmappers.CostWithCodexText(sharedmappers.CostParts{KnownUSD: data.PhaseCostUSD, UnknownTokens: data.PhaseUnknownCostTokens,
+		HasUnknown: data.PhaseHasUnknownCost, IsEstimate: data.CostIsEstimate && data.PhaseCostUSD > 0}, data.PhaseCodexCalls, data.PhaseCodexTokens)
 }
 
 // formatPipelineFinishedLine builds the last line of a run: done with the next command, or stopped after a phase.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"harness_cli/internal/adapters/prompteradapters"
 	"harness_cli/internal/apperrors/intakeerrors"
 	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/models/designmodels"
@@ -269,12 +270,13 @@ func (service *frameworkChangeService) CheckSpecTarget() error {
 	return sharederrors.NewErrSpecTargetMismatch(spec.Target, intent.Target)
 }
 
-// isSameTarget reports whether both targets are the same, or both are missing (a project from before the target existed).
+// isSameTarget reports whether both targets name the same framework and place, or both are missing (a project from before
+// the target existed). The version does not count: a newer Forge pins a newer one, and nothing may stop because of that.
 func isSameTarget(first *sharedmodels.ProductTarget, second *sharedmodels.ProductTarget) bool {
 	if first == nil || second == nil {
 		return first == nil && second == nil
 	}
-	return *first == *second
+	return first.Framework == second.Framework && first.Hosting == second.Hosting
 }
 
 // FrameworkToSign returns the framework that signing this contract fixes, so the sign question can show it. Signing a
@@ -425,7 +427,7 @@ func askToSignForFramework(ctx context.Context, prompter types.Prompter, signedF
 
 // askPersonToConfirm asks a yes/no question that only a person can answer yes: without one the answer is no.
 func askPersonToConfirm(ctx context.Context, prompter types.Prompter, question sharedmodels.Question) (bool, error) {
-	if !AsksPerson(prompter) {
+	if !prompteradapters.AsksPerson(prompter) {
 		return false, nil
 	}
 	answer, err := prompter.Ask(question)
@@ -437,12 +439,6 @@ func askPersonToConfirm(ctx context.Context, prompter types.Prompter, question s
 		return false, err
 	}
 	return len(answer.Values) == 1 && answer.Values[0] == sharedmodels.ConfirmAnswerYes, nil
-}
-
-// AsksPerson reports whether a person reads the prompter's questions. A prompter that does not say so has none.
-func AsksPerson(prompter types.Prompter) bool {
-	personPrompter, saysWhoAnswers := prompter.(types.PersonPrompter)
-	return saysWhoAnswers && personPrompter.AsksPerson()
 }
 
 // signForFramework starts intake again (this makes every later phase stale), then saves the contract with its new
