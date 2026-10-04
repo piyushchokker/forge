@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"path"
 	"strings"
-	"time"
 
 	"harness_cli/internal/apperrors/adopterrors"
 	"harness_cli/internal/models/adoptmodels"
@@ -67,7 +66,6 @@ type AdoptServiceImpl struct {
 	forgeFileStore         types.FileStore
 	catalog                buildmodels.N8nNodeTypeCatalog
 	logger                 *slog.Logger
-	currentTime            func() time.Time
 }
 
 // NewAdoptService is the factory for AdoptService. A nil dependency returns ErrAdoptMisconfigured naming it.
@@ -95,7 +93,6 @@ func NewAdoptService(dependencies types.AdoptDependencies) (types.AdoptService, 
 		forgeFileStore:         dependencies.ForgeFileStore,
 		catalog:                catalog,
 		logger:                 dependencies.Logger,
-		currentTime:            dependencies.CurrentTime,
 	}, nil
 }
 
@@ -174,7 +171,6 @@ func findMissingAdoptDependency(dependencies types.AdoptDependencies) string {
 		{"ForgeFileStore", dependencies.ForgeFileStore == nil},
 		{"N8nNodeTypesJSON", len(dependencies.N8nNodeTypesJSON) == 0},
 		{shared.DependencyNameLogger, dependencies.Logger == nil},
-		{"CurrentTime", dependencies.CurrentTime == nil},
 	}
 	for _, check := range checks {
 		if check.isMissing {
