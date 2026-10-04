@@ -290,6 +290,19 @@ func (phase *updateFakePhaseService) AddUnknownCostTokens(tokens int) error {
 	return nil
 }
 
+// AddCodexUsage is the same for one Codex call.
+func (phase *updateFakePhaseService) AddCodexUsage(tokens int) error {
+	return nil
+}
+
+// ContinuePhase changes nothing, like the real one.
+func (*updateFakePhaseService) ContinuePhase(sharedmodels.ProjectPhase) error { return nil }
+
+// CancelPhase is the same as BlockPhase: both stop the phase with a reason.
+func (phase *updateFakePhaseService) CancelPhase(phaseToCancel sharedmodels.ProjectPhase, reason string) error {
+	return phase.BlockPhase(phaseToCancel, reason)
+}
+
 func (phase *updateFakePhaseService) AppendAudit(entry sharedmodels.AuditEntry) error {
 	phase.record(phase.name + " AppendAudit " + entry.Kind)
 	phase.auditEntries = append(phase.auditEntries, entry)
@@ -749,7 +762,11 @@ type updateFakeDeployService struct {
 	liveSpecAtUndeploy   []string
 	contextErrorsAtCall  []error
 	cancelOnUndeploy     context.CancelFunc
-	restoredFrameworks   []string // the framework of every RestoreDeployment call
+	restoreRequests      []types.RestoreDeploymentRequest // of every RestoreDeployment call
+	restoreWarning       string                           // what RestoreDeployment says about the old version
+	keptPython           string                           // what KeepDeployedPython finds for a record without a Python
+	keepError            error
+	liveWarning          string // of DeployedProductWarning
 }
 
 // scriptedError returns the error of call number callNumber (1-based), or nil.
@@ -809,9 +826,40 @@ func (fakeDeploy *updateFakeDeployService) Deploy(ctx context.Context, target st
 	return deployment, fakeDeploy.deploymentRepository.SaveDeployment(deployment)
 }
 
-func (fakeDeploy *updateFakeDeployService) RestoreDeployment(ctx context.Context, target string, framework string) (*deploymodels.Deployment, error) {
-	fakeDeploy.restoredFrameworks = append(fakeDeploy.restoredFrameworks, framework)
-	return fakeDeploy.Deploy(ctx, target)
+func (fakeDeploy *updateFakeDeployService) RestoreDeployment(ctx context.Context, request types.RestoreDeploymentRequest) (types.RestoredDeployment, error) {
+	fakeDeploy.restoreRequests = append(fakeDeploy.restoreRequests, request)
+	deployment, err := fakeDeploy.Deploy(ctx, request.Target)
+	if err != nil {
+		return types.RestoredDeployment{}, err
+	}
+	return types.RestoredDeployment{Deployment: deployment, Warning: fakeDeploy.restoreWarning}, nil
+}
+
+// KeepDeployedPython records the call, and returns the saved Python or the fixed one for a record without it.
+func (fakeDeploy *updateFakeDeployService) KeepDeployedPython(context.Context) (string, error) {
+	*fakeDeploy.callOrder = append(*fakeDeploy.callOrder, "KeepDeployedPython")
+	if fakeDeploy.keepError != nil {
+		return "", fakeDeploy.keepError
+	}
+	deployment, err := fakeDeploy.deploymentRepository.FindDeployment()
+	if err != nil || deployment.PythonPath != "" {
+		return deployment.PythonPath, err
+	}
+	return fakeDeploy.keptPython, nil
+}
+
+// DeployedProductWarning returns the fixed warning.
+func (fakeDeploy *updateFakeDeployService) DeployedProductWarning(context.Context) string {
+	return fakeDeploy.liveWarning
+}
+
+// restoredFrameworks returns the framework of every restore.
+func (fakeDeploy *updateFakeDeployService) restoredFrameworks() []string {
+	frameworks := []string{}
+	for _, request := range fakeDeploy.restoreRequests {
+		frameworks = append(frameworks, request.Framework)
+	}
+	return frameworks
 }
 
 func (fakeDeploy *updateFakeDeployService) StartRun(ctx context.Context, scheduled bool) (deploymodels.RunOutcome, error) {
@@ -963,6 +1011,7 @@ type updateTestKit struct {
 	specDiffService *updateFakeSpecDiffService
 	deployService   *updateFakeDeployService
 	frameworkChange *testutil.FakeFrameworkChangeService // agrees unless a test changes it
+	environment     *testutil.FakeProductEnvironmentService
 	versionService  *updateFakeVersionService
 	monitorService  *updateFakeMonitorService
 	liveProbe       *liveProbeFakeService // S77: always passed unless a test changes it
@@ -1037,6 +1086,7 @@ func (kit *updateTestKit) wireFakes() {
 	deploymentRepository := deployrepositories.NewDeploymentRepository(kit.forgeStore)
 	kit.deployService = &updateFakeDeployService{callOrder: &kit.callOrder, forgeStore: kit.forgeStore, deploymentRepository: deploymentRepository, specService: kit.liveSpecService}
 	kit.frameworkChange = &testutil.FakeFrameworkChangeService{}
+	kit.environment = &testutil.FakeProductEnvironmentService{}
 	kit.versionService = &updateFakeVersionService{callOrder: &kit.callOrder, forgeStore: kit.forgeStore, promoteDecision: deploymodels.PromotionDecision{Allowed: true}}
 	kit.monitorService = &updateFakeMonitorService{callOrder: &kit.callOrder, report: updateTestMonitorReport(monitormodels.MonitorStatusOK)}
 	kit.liveProbe = &liveProbeFakeService{callOrder: &kit.callOrder, record: liveProbeTestPassedRecord()}
@@ -1059,9 +1109,11 @@ func (kit *updateTestKit) wireFakes() {
 		CoreAdapter:                 kit.core,
 		EventSink:                   kit.eventSink,
 		WorkspaceRepository:         monitorrepositories.NewUpdateWorkspaceRepository(kit.forgeStore, kit.projectStore),
+		StateLock:                   storage.AsLockingFileStore(kit.forgeStore),
 		CandidateFactory:            kit.factory,
 		ShadowRunService:            kit.shadow,
 		LiveProbeService:            kit.liveProbe,
+		ProductEnvironmentService:   kit.environment,
 		Logger:                      logger,
 		CurrentTime:                 testutil.FixedClock(),
 		RandomSource:                &updateRepeatingRandomSource{},
