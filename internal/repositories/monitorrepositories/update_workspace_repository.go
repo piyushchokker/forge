@@ -7,13 +7,10 @@ import (
 	"path"
 	"sort"
 	"strings"
-	"syscall"
 
 	"harness_cli/internal/apperrors/monitorerrors"
 	"harness_cli/internal/models/deploymodels"
 	"harness_cli/internal/models/monitormodels"
-	"harness_cli/internal/models/sharedmodels"
-	"harness_cli/internal/repositories/sharedrepositories"
 	"harness_cli/internal/types"
 )
 
@@ -61,7 +58,6 @@ const (
 	updateSpecFileName       = "spec.yaml"
 	updateLockFileName       = "forge.lock"
 	updatePromptsDirectory   = "prompts"
-	updateExportsDirectory   = "exports"
 	updatePromptsPrefix      = "prompts/"
 	updateHistoryFileSuffix  = ".json"
 	updateRecordSchemaReason = "schema_version is missing"
@@ -259,24 +255,6 @@ func (fileCopy *updateFileCopy) copyVerifyReports() error {
 	return nil
 }
 
-// FindState reads the state.json of a workspace, or of the live Forge folder when forgeDirectory is "".
-func (repository *updateWorkspaceRepository) FindState(forgeDirectory string) (*sharedmodels.ProjectState, error) {
-	data, err := repository.forgeFileStore.ReadFile(path.Join(forgeDirectory, sharedrepositories.ProjectStateFileName))
-	if err != nil {
-		return nil, err
-	}
-	return sharedrepositories.DecodeProjectState(data)
-}
-
-// SaveState writes the state.json of a workspace.
-func (repository *updateWorkspaceRepository) SaveState(forgeDirectory string, state *sharedmodels.ProjectState) error {
-	data, err := sharedrepositories.EncodeProjectState(state)
-	if err != nil {
-		return err
-	}
-	return repository.forgeFileStore.WriteFile(path.Join(forgeDirectory, sharedrepositories.ProjectStateFileName), data)
-}
-
 // InstallIntoLive copies spec.yaml, state.json and traceability.json, the report and its HTML page, then mirrors
 // every listed project file and folder. research/, intent.yaml, profiles/, judge/ and regressions/ are never written.
 func (repository *updateWorkspaceRepository) InstallIntoLive(source monitormodels.UpdateWorkspace, sourceNodeIDs []string, otherNodeIDs []string, reportPath string) error {
@@ -396,28 +374,7 @@ func (repository *updateWorkspaceRepository) DeleteWorkspace(workspace monitormo
 			return err
 		}
 	}
-	if err := repository.sweepWorkspace(workspace); err != nil {
-		return err
-	}
-	return repository.deleteExports(workspace)
-}
-
-// deleteExports removes the exports/ folder of a workspace. The build of a Python product puts a whole environment in
-// it, with files no list names. A store that cannot remove folders keeps them.
-func (repository *updateWorkspaceRepository) deleteExports(workspace monitormodels.UpdateWorkspace) error {
-	exportsDirectory := path.Join(workspace.ProjectDirectory, updateExportsDirectory)
-	if err := checkInsideUpdateWorkspaces([]string{exportsDirectory}); err != nil {
-		return err
-	}
-	folderStore, canDeleteFolders := repository.forgeFileStore.(types.FolderDeletingStore)
-	if !canDeleteFolders {
-		return nil
-	}
-	err := folderStore.DeleteFolder(exportsDirectory)
-	if errors.Is(err, syscall.ENOTEMPTY) {
-		return nil // a killed installer still writes there; the files are left behind and are harmless
-	}
-	return err
+	return repository.sweepWorkspace(workspace)
 }
 
 // checkInsideUpdateWorkspaces refuses any path that is not written in clean form under updates/current/.

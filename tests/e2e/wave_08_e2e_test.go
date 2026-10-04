@@ -226,15 +226,14 @@ func waveEightFileHash(t *testing.T, path string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(content))
 }
 
-// waveEightDeployedProjectWithProposal deploys an accepted project, marks it live and scripts the architect and the
-// builder of one `forge update`. It returns the environment of the project.
-func waveEightDeployedProjectWithProposal(t *testing.T, workingDirectory string) []string {
-	t.Helper()
-
+// S63 T33 (R01, R33, R35; spec T08): a deployed project goes through update, check and abort on the real binary.
+func TestUpdateFlowOnRealBinary(t *testing.T) {
+	workingDirectory := t.TempDir()
 	environment := append(waveSevenAcceptedProject(t, workingDirectory), "FORGE_DEPLOYER=fake")
 	waveEightScriptUnchangedRecheck(t, workingDirectory)
 	waveFiveRunExpecting(t, workingDirectory, environment, 0, "deploy")
 	waveEightMarkDeploymentLive(t, workingDirectory)
+	originalSpecHash := waveEightFileHash(t, filepath.Join(workingDirectory, ".forge", "spec.yaml"))
 	newSpec := waveSixBuildableSpec(t)
 	for nodeIndex := range newSpec.Nodes {
 		if newSpec.Nodes[nodeIndex].ID == "draft" {
@@ -247,14 +246,6 @@ func waveEightDeployedProjectWithProposal(t *testing.T, workingDirectory string)
 		entries = append(entries, waveEightBuilderEntry(node.id, node.kind, node.bodyTS, "sess-update-"+node.id, 0))
 	}
 	waveEightAppendCoreEntries(t, workingDirectory, entries...)
-	return environment
-}
-
-// S63 T33 (R01, R33, R35; spec T08): a deployed project goes through update, check and abort on the real binary.
-func TestUpdateFlowOnRealBinary(t *testing.T) {
-	workingDirectory := t.TempDir()
-	environment := waveEightDeployedProjectWithProposal(t, workingDirectory)
-	originalSpecHash := waveEightFileHash(t, filepath.Join(workingDirectory, ".forge", "spec.yaml"))
 
 	standardOutput, errorOutput, exitCode := runForgeWithEnvironment(t, workingDirectory, environment, "update", "also post to LinkedIn")
 

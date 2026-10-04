@@ -35,7 +35,6 @@ export type SdkResultMessage = SdkMessage & {
   result?: unknown;
   errors?: unknown;
   structured_output?: unknown;
-  num_turns?: unknown;
   total_cost_usd?: unknown;
   usage?: SdkTokenUsage;
   // modelUsage maps a model id to its totals over the whole session.
