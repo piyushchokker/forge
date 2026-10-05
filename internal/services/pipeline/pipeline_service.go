@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"harness_cli/internal/adapters/eventadapters"
+	"harness_cli/internal/adapters/prompteradapters"
 	"harness_cli/internal/apperrors/intakeerrors"
 	"harness_cli/internal/apperrors/pipelineerrors"
 	"harness_cli/internal/apperrors/sharederrors"
@@ -17,8 +18,10 @@ import (
 	"harness_cli/internal/models/researchmodels"
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/requests"
+	"harness_cli/internal/services/build"
 	"harness_cli/internal/services/deploy"
 	"harness_cli/internal/services/intake"
+	"harness_cli/internal/services/research"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/services/simulate"
 	"harness_cli/internal/types"
@@ -328,7 +331,7 @@ func (service *pipelineService) runStep(ctx context.Context, run *pipelineRun, p
 	case sharedmodels.PhaseDesign:
 		return service.runDesignStep(ctx, run)
 	case sharedmodels.PhaseBuild:
-		return service.runBuildStep(ctx)
+		return service.runBuildStep(ctx, run)
 	case sharedmodels.PhaseVerify:
 		if err := service.waitForFilledSecrets(run, phase); err != nil {
 			return err
@@ -362,7 +365,7 @@ func (service *pipelineService) runIntakeStep(ctx context.Context, run *pipeline
 			return nil
 		}
 		// The yes covers the framework the question named, but only a person's yes counts (D89, F1).
-		if intake.AsksPerson(run.prompter) {
+		if prompteradapters.AsksPerson(run.prompter) {
 			signRequest.ConfirmedFramework = shownFramework
 		}
 	}
@@ -420,18 +423,26 @@ func pipelineSignQuestion(intent *intakemodels.IntentContract) sharedmodels.Ques
 // runResearchStep runs the research phase: facets, quote checks, gap analysis and the gap decisions (R10).
 // forge research first forgets the old facets and re-analyses the gaps (R11).
 func (service *pipelineService) runResearchStep(ctx context.Context, run *pipelineRun) error {
-	// 1. Start (or resume) research. Restarting a passed research marks the later phases stale.
+	// 1. Compare the framework again (config.json may have changed during the run), then make sure it has a Python to
+	//    run on, before anything is spent, forgotten or marked stale.
+	if err := intake.CheckFramework(ctx, service.dependencies.FrameworkChangeService, nil); err != nil {
+		return err
+	}
+	if err := research.GuardResearchCanStart(ctx, service.dependencies.ProductPythonGuard, service.dependencies.IntentService, run.prompter); err != nil {
+		return err
+	}
+	// 2. Start (or resume) research. Restarting a passed research marks the later phases stale.
 	if err := service.dependencies.PhaseService.StartPhase(sharedmodels.PhaseResearch); err != nil {
 		return err
 	}
-	// 2. forge research starts from scratch.
+	// 3. forge research starts from scratch.
 	startFromScratch := run.request.Mode == pipelinemodels.PipelineModeResearch
 	if startFromScratch {
 		if err := service.dependencies.ResearchFacetService.ResetFacets(); err != nil {
 			return err
 		}
 	}
-	// 3. Run the research facets on the intent.
+	// 4. Run the research facets on the intent.
 	intent, err := service.dependencies.IntentService.GetIntent()
 	if err != nil {
 		return err
@@ -439,11 +450,11 @@ func (service *pipelineService) runResearchStep(ctx context.Context, run *pipeli
 	if _, err := service.dependencies.ResearchFacetService.RunFacets(ctx, intent); err != nil {
 		return err
 	}
-	// 4. Check the quote of every claim not verified yet, also those a crash left behind (D11).
+	// 5. Check the quote of every claim not verified yet, also those a crash left behind (D11).
 	if err := service.verifyUnverifiedClaims(ctx); err != nil {
 		return err
 	}
-	// 5. Compare with the reference workflow, then let the user decide the gaps.
+	// 6. Compare with the reference workflow, then let the user decide the gaps.
 	if _, err := service.dependencies.GapService.LoadOrAnalyzeGaps(ctx, startFromScratch); err != nil {
 		return err
 	}
@@ -489,9 +500,24 @@ func (service *pipelineService) runDesignStep(ctx context.Context, run *pipeline
 	return err
 }
 
-// runBuildStep builds the workflow from the picked spec.
-func (service *pipelineService) runBuildStep(ctx context.Context) error {
-	_, err := service.dependencies.BuildService.Build(ctx)
+// runBuildStep builds the workflow from the picked spec. It first asks, once per project, whether the packages of a
+// Python product may be installed; after a no the build stops with "built, not run". The framework is
+// compared again first, so a config.json edited during the run never installs packages for the wrong framework.
+func (service *pipelineService) runBuildStep(ctx context.Context, run *pipelineRun) error {
+	if err := intake.CheckFramework(ctx, service.dependencies.FrameworkChangeService, nil); err != nil {
+		return err
+	}
+	state, err := service.dependencies.PhaseService.CurrentState()
+	if err != nil {
+		return err
+	}
+	if err := shared.GuardPhaseCanStart(state, sharedmodels.PhaseBuild); err != nil {
+		return err
+	}
+	if err := build.AskBeforeBuild(ctx, service.dependencies.ProductEnvironmentService, service.dependencies.IntentService, run.prompter); err != nil {
+		return err
+	}
+	_, err = service.dependencies.BuildService.Build(ctx)
 	return err
 }
 
@@ -540,7 +566,8 @@ func (service *pipelineService) stopWhenCancelled(ctx context.Context, run *pipe
 		return nil
 	}
 	cancelledError := pipelineerrors.NewErrPipelineCancelled(string(phase))
-	total := pipelineCost{knownUSD: run.result.TotalCostUSD, unknownTokens: run.result.TotalUnknownCostTokens, quality: run.result.CostQuality}
+	total := pipelineCost{knownUSD: run.result.TotalCostUSD, unknownTokens: run.result.TotalUnknownCostTokens,
+		codexCalls: run.result.TotalCodexCalls, codexTokens: run.result.TotalCodexTokens, quality: run.result.CostQuality}
 	service.emitStepEvent(run, pipelineEndedStepData(phase, total, total, cancelledError))
 	return cancelledError
 }
@@ -577,6 +604,8 @@ func (service *pipelineService) emitPipelineFinished(run *pipelineRun, plan pipe
 		Status:                 string(plan.endStatus),
 		TotalCostUSD:           run.result.TotalCostUSD,
 		TotalUnknownCostTokens: run.result.TotalUnknownCostTokens,
+		TotalCodexCalls:        run.result.TotalCodexCalls,
+		TotalCodexTokens:       run.result.TotalCodexTokens,
 		CostQuality:            run.result.CostQuality,
 	}
 	if len(run.result.Steps) > 0 {
@@ -584,6 +613,8 @@ func (service *pipelineService) emitPipelineFinished(run *pipelineRun, plan pipe
 		data.PhaseCostUSD = lastStep.PhaseCostUSD
 		data.PhaseUnknownCostTokens = lastStep.PhaseUnknownCostTokens
 		data.PhaseHasUnknownCost = lastStep.PhaseHasUnknownCost
+		data.PhaseCodexCalls = lastStep.PhaseCodexCalls
+		data.PhaseCodexTokens = lastStep.PhaseCodexTokens
 	}
 	if plan.endStatus == pipelinemodels.PipelineStatusFinished {
 		data.Hint = pipelineFinishedHint
@@ -647,6 +678,10 @@ func pipelineStepData(phase sharedmodels.ProjectPhase, status pipelinemodels.Pip
 		PhaseUnknownCostTokens: max(0, costAfter.unknownTokens-costBefore.unknownTokens),
 		TotalUnknownCostTokens: costAfter.unknownTokens,
 		PhaseHasUnknownCost:    costAfter.unknownRuns > costBefore.unknownRuns,
+		PhaseCodexCalls:        max(0, costAfter.codexCalls-costBefore.codexCalls),
+		PhaseCodexTokens:       max(0, costAfter.codexTokens-costBefore.codexTokens),
+		TotalCodexCalls:        costAfter.codexCalls,
+		TotalCodexTokens:       costAfter.codexTokens,
 		CostQuality:            costAfter.quality,
 	}
 }
@@ -678,6 +713,8 @@ type pipelineCost struct {
 	knownUSD      float64
 	unknownTokens int
 	unknownRuns   int
+	codexCalls    int // Codex has no price, so its calls are counted next to the costs
+	codexTokens   int
 	quality       sharedmodels.CostQuality
 }
 
@@ -685,6 +722,8 @@ type pipelineCost struct {
 func (run *pipelineRun) recordTotalCost(cost pipelineCost) {
 	run.result.TotalCostUSD = cost.knownUSD
 	run.result.TotalUnknownCostTokens = cost.unknownTokens
+	run.result.TotalCodexCalls = cost.codexCalls
+	run.result.TotalCodexTokens = cost.codexTokens
 	run.result.CostQuality = cost.quality
 }
 
@@ -693,7 +732,8 @@ func pipelineTotalCost(state *sharedmodels.ProjectState) pipelineCost {
 	if state == nil {
 		return pipelineCost{}
 	}
-	return pipelineCost{knownUSD: state.BuildCostUSD, unknownTokens: state.UnknownCostTokens, unknownRuns: state.UnknownCostRuns, quality: state.CostQuality}
+	return pipelineCost{knownUSD: state.BuildCostUSD, unknownTokens: state.UnknownCostTokens, unknownRuns: state.UnknownCostRuns,
+		codexCalls: state.CodexCalls, codexTokens: state.CodexTokens, quality: state.CostQuality}
 }
 
 // pipelineSavedGoal returns the goal saved in state.json, "" without a state.
