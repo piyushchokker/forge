@@ -82,7 +82,6 @@ type RunOutcome struct {
 	AutoApproved                                          int
 	DeploymentStatus                                      string // after the run: canary | live
 	GoodCanaryRuns, CanaryRunsRequired                    int
-	Warning                                               string // what did not work although the run could start
 }
 
 // RunLog is everything `forge logs` shows about one run.

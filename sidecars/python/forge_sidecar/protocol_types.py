@@ -95,7 +95,6 @@ class AgentRunResult(TypedDict):
     structured_output_json: NotRequired[object]
     usage: RunUsage
     stop_reason: str
-    num_turns: NotRequired[int]
 
 
 class ForgeEvent(TypedDict):

@@ -363,7 +363,7 @@ func (service *usePolicyService) runClassifier(ctx context.Context, ruleSet *sha
 	defer cancelClassifier()
 
 	request := service.buildClassifierRequest(runID, ruleSet, goal)
-	result, runError := RunHelperModel(classifierContext, service.coreAdapter, request, types.ModelRoleUsePolicy, service.eventSink, service.currentTime)
+	result, runError := service.coreAdapter.Run(classifierContext, request, service.eventSink)
 
 	if ctx.Err() != nil {
 		return classifierAnswer{}, sharederrors.NewErrPolicyCheckCancelled(ctx.Err())
