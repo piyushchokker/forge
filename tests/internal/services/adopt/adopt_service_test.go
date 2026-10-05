@@ -33,7 +33,6 @@ import (
 	"harness_cli/internal/requests"
 	"harness_cli/internal/services/design"
 	"harness_cli/internal/services/intake"
-	"harness_cli/internal/services/shared"
 	"harness_cli/internal/storage"
 	"harness_cli/internal/testutil"
 )
@@ -118,20 +117,6 @@ func (phase *adoptFakePhaseService) AddBuildCost(costUSD float64, isEstimate boo
 func (phase *adoptFakePhaseService) AddUnknownCostTokens(tokens int) error {
 	phase.calls = append(phase.calls, "AddUnknownCostTokens")
 	return nil
-}
-
-// AddCodexUsage is the same for one Codex call.
-func (phase *adoptFakePhaseService) AddCodexUsage(tokens int) error {
-	phase.calls = append(phase.calls, "AddCodexUsage")
-	return nil
-}
-
-// ContinuePhase changes nothing, like the real one.
-func (*adoptFakePhaseService) ContinuePhase(sharedmodels.ProjectPhase) error { return nil }
-
-// CancelPhase is the same as BlockPhase: both stop the phase with a reason.
-func (phase *adoptFakePhaseService) CancelPhase(phaseToCancel sharedmodels.ProjectPhase, reason string) error {
-	return phase.BlockPhase(phaseToCancel, reason)
 }
 
 // AppendAudit keeps the entry unless it is scripted to fail.
@@ -398,7 +383,6 @@ func (harness *adoptTestHarness) useStores(projectStore types.FileStore, forgeSt
 		ForgeFileStore:         forgeStore,
 		N8nNodeTypesJSON:       assets.N8nNodeTypesJSON,
 		Logger:                 logger,
-		CurrentTime:            testutil.FixedClock(),
 	}
 }
 
@@ -509,7 +493,6 @@ func TestNewAdoptServiceWithNilDependencyReturnsMisconfigured(t *testing.T) {
 		{"ForgeFileStore", func(dependencies *types.AdoptDependencies) { dependencies.ForgeFileStore = nil }},
 		{"N8nNodeTypesJSON", func(dependencies *types.AdoptDependencies) { dependencies.N8nNodeTypesJSON = nil }},
 		{"Logger", func(dependencies *types.AdoptDependencies) { dependencies.Logger = nil }},
-		{"CurrentTime", func(dependencies *types.AdoptDependencies) { dependencies.CurrentTime = nil }},
 	}
 	for _, test := range tests {
 		t.Run(test.dependency, func(t *testing.T) {
@@ -1432,13 +1415,9 @@ func TestAdoptReturnsCheckingTargetErrorWhenAnExistenceCheckFails(t *testing.T) 
 // 012 slice 8 review 2, R05: an adopted project is signed later, and signing gives the contract a target. The spec must
 // already carry the same target, or the first stage that works from the spec would refuse it (CheckSpecTarget).
 func TestAdoptGivesTheContractAndTheSpecTheSameTarget(t *testing.T) {
-	n8nVersion, err := shared.FrameworkVersionOf("n8n")
-	if err != nil || n8nVersion.Version == "" {
-		t.Fatalf("expected a pinned n8n version, got %+v, %v", n8nVersion, err)
-	}
 	frameworks := map[string]*sharedmodels.ProductTarget{
 		"typescript": {Framework: "typescript", Hosting: sharedmodels.HostingThisComputer},
-		"n8n":        {Framework: "n8n", Version: n8nVersion.Version, Hosting: sharedmodels.HostingN8nSelfHosted},
+		"n8n":        {Framework: "n8n", Hosting: sharedmodels.HostingN8nSelfHosted},
 	}
 	for framework, expectedTarget := range frameworks {
 		t.Run(framework, func(t *testing.T) {

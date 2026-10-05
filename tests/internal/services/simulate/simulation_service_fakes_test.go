@@ -359,7 +359,6 @@ type simulationServiceFixture struct {
 	secretService types.SecretEnvFileService // nil by default: the harness gets Forge's own environment
 	forgeStore    types.FileStore
 	projectStore  types.FileStore
-	eventSink     *testutil.RecordingEventSink
 	settings      types.SimulationSettings
 	clock         func() time.Time
 	logOutput     *bytes.Buffer
@@ -380,7 +379,6 @@ func newSimulationServiceFixture(t *testing.T) *simulationServiceFixture {
 		nodeRunner:    &fakeSimulationNodeRunner{version: "v22.18.0", outputs: simulationXPostingOutputs()},
 		forgeStore:    storage.NewMemoryFileStore(),
 		projectStore:  projectStore,
-		eventSink:     &testutil.RecordingEventSink{},
 		settings: types.SimulationSettings{
 			ProjectDirectory: simulationTestProjectDirectory,
 			StateDirectory:   simulationTestStateDirectory,
@@ -404,8 +402,6 @@ func (fixture *simulationServiceFixture) build() types.SimulationService {
 		SimulationRepository: simulationRepository,
 		NodeRunner:           fixture.nodeRunner,
 		SecretEnvFileService: fixture.secretService,
-		EventSink:            fixture.eventSink,
-		EventRunID:           func() string { return "run-simulate-progress" },
 	}
 	return simulate.NewSimulationService(dependencies, fixture.settings, logger, fixture.clock)
 }
