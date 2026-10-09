@@ -80,7 +80,7 @@ func guardMonitorDependencies(dependencies types.MonitorDependencies) error {
 		{"JudgeAdapter", dependencies.JudgeAdapter == nil},
 		{"SecretScanner", dependencies.SecretScanner == nil},
 		{"SpecRepository", dependencies.SpecRepository == nil},
-		{"CostService", dependencies.CostService == nil},
+		{"ModelPrices", dependencies.ModelPrices == nil},
 		{"Clock", dependencies.Clock == nil},
 		{shared.DependencyNameLogger, dependencies.Logger == nil},
 	}

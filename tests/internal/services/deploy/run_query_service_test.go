@@ -66,16 +66,15 @@ func deployQueryStore(t *testing.T) *storage.MemoryFileStore {
 }
 
 // deployNewRunQueryService builds the real run query service on the store.
-func deployNewRunQueryService(t *testing.T, fileStore types.FileStore) types.RunQueryService {
-	t.Helper()
-	return deploy.NewRunQueryService(deployrepositories.NewRunRepository(fileStore), deployFakeSecretScanner{}, testutil.NewCostServiceWithPrices(t, deployQueryPrices()), testutil.DiscardLogger())
+func deployNewRunQueryService(fileStore types.FileStore) types.RunQueryService {
+	return deploy.NewRunQueryService(deployrepositories.NewRunRepository(fileStore), deployFakeSecretScanner{}, deployQueryPrices(), testutil.DiscardLogger())
 }
 
 // T41 (R32, R33, R29, D14; E42; finder E43): runs lists the latest line of each run, newest started_at first, at most
 // limit (1–1000, else field limit); the log holds the run's index lines, run.json, spans and output, with span outputs
 // and output redacted; an unknown run is ErrRunNotFound (exit 3) and a bad id is field run_id.
 func TestRunQueryServiceListsLatestEntriesAndBuildsLogs(t *testing.T) {
-	runQueryService := deployNewRunQueryService(t, deployQueryStore(t))
+	runQueryService := deployNewRunQueryService(deployQueryStore(t))
 
 	t.Run("latest per run, newest first", func(t *testing.T) {
 		runs, err := runQueryService.ListRuns(deploy.DefaultRunListLimit)
@@ -113,7 +112,7 @@ func TestRunQueryServiceListsLatestEntriesAndBuildsLogs(t *testing.T) {
 	}
 
 	t.Run("no index", func(t *testing.T) {
-		runs, err := deployNewRunQueryService(t, storage.NewMemoryFileStore()).ListRuns(deploy.DefaultRunListLimit)
+		runs, err := deployNewRunQueryService(storage.NewMemoryFileStore()).ListRuns(deploy.DefaultRunListLimit)
 
 		if err != nil || len(runs) != 0 {
 			t.Errorf("expected no runs and no error, got %v (%v)", runs, err)
@@ -167,7 +166,7 @@ func TestRunQueryServiceListsLatestEntriesAndBuildsLogs(t *testing.T) {
 			t.Fatalf("could not write the index: %v", err)
 		}
 
-		_, err := deployNewRunQueryService(t, fileStore).ListRuns(deploy.DefaultRunListLimit)
+		_, err := deployNewRunQueryService(fileStore).ListRuns(deploy.DefaultRunListLimit)
 
 		var corruptError *deployerrors.ErrDeployFileCorrupt
 		if !errors.As(err, &corruptError) {
@@ -191,7 +190,7 @@ func TestGetRunLogPricesTheModelCallsOfASpan(t *testing.T) {
 		t.Fatalf("could not write the trace: %v", err)
 	}
 
-	runLog, err := deployNewRunQueryService(t, fileStore).GetRunLog(deployQueryMiddleRunID)
+	runLog, err := deployNewRunQueryService(fileStore).GetRunLog(deployQueryMiddleRunID)
 
 	if err != nil || len(runLog.Spans) != 1 {
 		t.Fatalf("expected one span, got %+v, %v", runLog, err)

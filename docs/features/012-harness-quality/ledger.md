@@ -28,10 +28,10 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S01-020 | S01 Part A / what you will see | If the framework cannot do something, the user hears it during design, not at the end | 5 | TODO | |
 | S01-021 | S01 Part A / what you will see | forge login prints that the framework choice is fixed, names the file .forge/config.json to edit, and lists the six names | 4 | DONE | tests/internal/cli/sharedcommands TestFirstLoginTellsThatTheFrameworkIsFixedBeforeAskingIt; tests/e2e TestLoginTwiceKeepsTheFirstFrameworkWithTheRealBinary |
 | S01-022 | S01 Part A / what you will see | After a manual edit of config.json Forge notices, asks to sign again, then makes a new design and a new build | 4 | TODO | |
-| S01-023 | S01 Part A / right Python | Forge no longer takes the normal python3; it finds a version that fits the framework and uses it only inside the project folder | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForTakesTheFirstFittingPlaceInOrder; TestPrepareProductEnvironmentAfterAYesCreatesTheEnvironmentAndInstallsPins |
-| S01-024 | S01 Part A / right Python | Forge asks before setting up the fitting Python in the project folder, then reports Python and package versions ready | 6 | DONE | tests/internal/services/build/pythonenv/product_environment_test.go TestPrepareProductEnvironmentAfterAYesCreatesTheEnvironmentAndInstallsPins, TestPrepareProductEnvironmentTwiceAsksOnceAndReusesTheEnvironment |
-| S01-025 | S01 Part A / right Python | If no fitting Python exists, Forge can download one after the user says yes | 6 | DONE | tests/internal/services/build/pythonenv/product_environment_test.go TestPrepareProductEnvironmentDownloadsPythonWithUvAfterAYes, TestPrepareProductEnvironmentDoesNotDownloadPythonAfterANo |
-| S01-026 | S01 Part A / right Python | The Python check runs before research so no money is spent on work that cannot run | 6 | DONE | tests/internal/services/build/product_environment_in_build_test.go TestBuildWithoutAFittingPythonPaysForNothing; validation RunFacets missing Python exits 9 before model call |
+| S01-023 | S01 Part A / right Python | Forge no longer takes the normal python3; it finds a version that fits the framework and uses it only inside the project folder | 6 | TODO | |
+| S01-024 | S01 Part A / right Python | Forge asks before setting up the fitting Python in the project folder, then reports Python and package versions ready | 6 | TODO | |
+| S01-025 | S01 Part A / right Python | If no fitting Python exists, Forge can download one after the user says yes | 6 | TODO | |
+| S01-026 | S01 Part A / right Python | The Python check runs before research so no money is spent on work that cannot run | 6 | TODO | |
 | S01-027 | S01 Part A / what does not change | One project has one framework; Agent SDK means the Claude Agent SDK for TypeScript | 4 | DONE | tests/internal TestTopLevelFrameworkWinsOverDifferentCopies, TestAgentSDKTargetIsNamedAgentSDK |
 | S01-028 | S01 step 1 / ProductTarget | Add internal/models/sharedmodels/product_target.go with ProductTarget struct fields Framework, Version, Hosting and their yaml/json tags | 4 | DONE | tests/internal/models/sharedmodels/product_target_test.go TestEveryModelThatCarriesTheTargetOmitsItWhenEmpty, TestIntentFileWritesTheTargetOnlyWhenItIsSet |
 | S01-029 | S01 step 1 / ProductTarget | Add target to IntentContract, WorkflowSpec, saved research, BuildResult, simulation result, verify report and deployment.json with omitempty so old files keep hash and signature | 4 | DONE | TestEveryModelThatCarriesTheTargetOmitsItWhenEmpty, TestSpecHashKeepsOldHashWithoutTargetAndChangesWithIt, TestAnalyzeGapsCopiesTheSignedTarget, TestBuildCopiesTheSignedTargetIntoItsResult, TestSimulateCopiesTheSignedTarget, TestVerifyCopiesTheSignedTargetIntoTheReport in tests/internal (deployment.json keeps its framework field, D37) |
@@ -86,7 +86,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S01-078 | S01 step 3 / framework pages | The framework page goes into the design and build prompts | 16 | TODO | |
 | S01-079 | S01 step 3 / validator independence | The validator does not trust the prompt line | 16 | TODO | |
 | S01-080 | S01 step 4 / BuildStrategy | Add BuildStrategy interface with Framework() and Build(ctx, run *BuildRun) returning buildmodels.BuildResult | 17 | TODO | |
-| S01-081 | S01 step 4 / runtimes | Three runtime families: Node for typescript and agent-sdk (shared run engine, approvals, retries, stores, tests; differs in who runs AI); Python for python, crewai and langgraph (shared parts in Python; differs CrewAI step runner vs LangGraph graph walk); n8n own engine alone | 17 | TODO | |
+| S01-081 | S01 step 4 / runtimes | Three runtime families: Node for typescript and agent-sdk, Python for python, crewai and langgraph, n8n alone | 17 | TODO | |
 | S01-082 | S01 step 4 / order | Every strategy follows the same order: check framework, compile blocks, run whole workflow with sample data, builder writes remaining parts, test each part, run whole workflow again, check framework | 17 | TODO | |
 | S01-083 | S01 step 4 / builder language | Builder writes Python for the Python family and TypeScript for the Node family | 17 | TODO | |
 | S01-084 | S01 step 4 / remove translation | Remove the translation step portEveryBody (one model call per step, untested) | 17 | TODO | |
@@ -99,20 +99,20 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S01-091 | S01 step 5 / LangGraph | LangGraph: build real branches from the design edges instead of one straight line | 21 | TODO | |
 | S01-092 | S01 step 5 / n8n | n8n: fill the settings, real connections, import check (S02) | 19 | TODO | |
 | S01-093 | S01 step 5 / Agent SDK | Agent SDK: put agents inside the Node run engine so approvals, checks and failure routes come from the engine; keep single-agent form as simple case | 22 | TODO | |
-| S01-094 | S01 step 5 / The right Python | Version file internal/assets/frameworks/versions.json with schema_version 1 and entries for python, crewai, langgraph (package, version, python_min, python_below) | 6 | DONE | tests/internal/services/build/framework_versions_test.go TestFrameworkVersionsFileHasAnEntryForEveryPythonFramework; internal/assets/frameworks/versions.json |
-| S01-095 | S01 step 5 / The right Python | Pins: crewai 1.15.52 python 3.11 to below 3.14; langgraph 1.3.4 same range; generated requirements.txt uses == not >= | 6 | DONE | tests/internal/services/build/framework_versions_test.go TestGeneratedRequirementsPinEveryPackageWithDoubleEquals; TestPrepareProductEnvironmentAfterAYesCreatesTheEnvironmentAndInstallsPins |
-| S01-096 | S01 step 5 / The right Python | Add FindPythonFor(framework) in internal/services/build, starting each program with --version and taking the first in the allowed range | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForTakesTheFirstFittingPlaceInOrder, TestFindPythonForRefusesPythonBelowTheMinimum |
-| S01-097 | S01 step 5 / The right Python | Lookup order 1: FORGE_PYTHON_COMMAND if set; if it does not fit stop and say why, never replace silently | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForForcedCommandThatDoesNotFit; product_environment_ready_test.go TestPrepareProductEnvironmentStopsForAForcedPythonThatDoesNotFit |
-| S01-098 | S01 step 5 / The right Python | Lookup order 2: the project's own environment if it exists | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForTakesTheFirstFittingPlaceInOrder; TestPrepareProductEnvironmentTwiceAsksOnceAndReusesTheEnvironment |
-| S01-099 | S01 step 5 / The right Python | Lookup order 3: python3.12, python3.13, python3.11, then python3 | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForTakesTheFirstFittingPlaceInOrder |
-| S01-100 | S01 step 5 / The right Python | Lookup order 4: uv python find '>=3.11,<3.14' if uv is installed (finds 3.12 on this computer) | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForWithPython315AndUvPython312UsesUvsPython, TestFindPythonForAsksUvForTheRangeOfTheFramework |
-| S01-101 | S01 step 5 / The right Python | Lookup order 5: with uv and the user's yes run uv python install 3.12; without uv say exactly what to install | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForWithOnlyPython315AndNoUvIsRuntimeMissing, TestFindPythonForWithUvButNoFittingPythonNamesTheInstallCommand; product_environment_test.go TestPrepareProductEnvironmentDownloadsPythonWithUvAfterAYes |
-| S01-102 | S01 step 5 / The right Python | One environment per product at exports/<framework>/.venv created with the found Python; pinned packages installed there after one yes; system Python unchanged | 6 | DONE | tests/internal/services/build/pythonenv/product_environment_test.go TestPrepareProductEnvironmentAfterAYesCreatesTheEnvironmentAndInstallsPins, TestPrepareProductEnvironmentHeadlessUsesTheRecordedYes; product_environment_lock_test.go TestASecondInstallStopsAtOnce |
-| S01-103 | S01 step 5 / The right Python | .venv kept out of git and out of the export file check; PYTHONPATH and VIRTUAL_ENV from the user's shell are not passed | 6 | DONE | tests/internal/services/build/pythonenv/product_environment_test.go TestPrepareProductEnvironmentAfterAYesCreatesTheEnvironmentAndInstallsPins; python_export_environment_test.go TestPythonExportWritesAGitignoreForTheEnvironment; deploy_service_python_environment_test.go TestPythonRunGetsNeitherPythonPathNorVirtualEnv |
+| S01-094 | S01 step 5 / The right Python | Version file internal/assets/frameworks/versions.json with schema_version 1 and entries for python, crewai, langgraph (package, version, python_min, python_below) | 6 | TODO | |
+| S01-095 | S01 step 5 / The right Python | Pins: crewai 1.15.52 python 3.11 to below 3.14; langgraph 1.3.4 same range; generated requirements.txt uses == not >= | 6 | TODO | |
+| S01-096 | S01 step 5 / The right Python | Add FindPythonFor(framework) in internal/services/build, starting each program with --version and taking the first in the allowed range | 6 | TODO | |
+| S01-097 | S01 step 5 / The right Python | Lookup order 1: FORGE_PYTHON_COMMAND if set; if it does not fit stop and say why, never replace silently | 6 | TODO | |
+| S01-098 | S01 step 5 / The right Python | Lookup order 2: the project's own environment if it exists | 6 | TODO | |
+| S01-099 | S01 step 5 / The right Python | Lookup order 3: python3.12, python3.13, python3.11, then python3 | 6 | TODO | |
+| S01-100 | S01 step 5 / The right Python | Lookup order 4: uv python find '>=3.11,<3.14' if uv is installed (finds 3.12 on this computer) | 6 | TODO | |
+| S01-101 | S01 step 5 / The right Python | Lookup order 5: with uv and the user's yes run uv python install 3.12; without uv say exactly what to install | 6 | TODO | |
+| S01-102 | S01 step 5 / The right Python | One environment per product at exports/<framework>/.venv created with the found Python; pinned packages installed there after one yes; system Python unchanged | 6 | TODO | |
+| S01-103 | S01 step 5 / The right Python | .venv kept out of git and out of the export file check; PYTHONPATH and VIRTUAL_ENV from the user's shell are not passed | 6 | TODO | |
 | S01-104 | S01 step 5 / The right Python | Load check, proof, simulation and scheduled run all start .venv/bin/python (.venv\Scripts\python.exe on Windows) | 6 | TODO | |
-| S01-105 | S01 step 5 / The right Python | The environment python path is saved in deployment.json so a new system Python cannot break a running schedule | 6 | DONE | tests/internal/services/deploy/deploy_service_python_environment_test.go TestDeployOfAPythonExportUsesAndSavesTheEnvironmentPython, TestLiveRunStartsTheSavedPythonNotTheDefault, TestScheduledRunStartsTheSavedPython |
+| S01-105 | S01 step 5 / The right Python | The environment python path is saved in deployment.json so a new system Python cannot break a running schedule | 6 | TODO | |
 | S01-106 | S01 step 5 / The right Python | Find Python in the setup check of S11 right after login, and again before research | 6 | TODO | |
-| S01-107 | S01 step 5 / The right Python | Load check passes only with framework_available true and the pinned version; without installation result is "built, not run", never "done" | 6 | DONE | tests/internal/services/build/compile_service_python_environment_test.go TestCompilePythonResultIsReadyOnlyWithTheFrameworkAtThePinnedVersion, TestCompilePythonResultIsNotRunWhenTheEnvironmentIsNotReady; build D71 built-not-run |
+| S01-107 | S01 step 5 / The right Python | Load check passes only with framework_available true and the pinned version; without installation result is "built, not run", never "done" | 6 | TODO | |
 | S01-108 | S01 step 5 / The right Python | Installing packages needs an ADR; Agent SDK uses the same idea with npm ci and a fixed Node range | 22 | TODO | |
 | S01-109 | S01 step 6 / productProgram | verify, simulate and deploy get their program from one function productProgram(target) instead of fixed src/main.ts | 17 | TODO | |
 | S01-110 | S01 step 6 / productProgram | typescript and agent-sdk test run is node src/main.ts --proof <case>; regular run is this computer's scheduler | 17 | TODO | |
@@ -137,8 +137,8 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S01-129 | S01 tests | Repeat the Enter and piped-line keep tests for /login | 4 | DONE | tests/internal/cli/agentcommands TestLaterLoginBoxDoesNotAskTheFrameworkAndPrintsTheMessage |
 | S01-130 | S01 tests | A manual change in config.json works even when answers holds an older framework | 4 | DONE | tests/internal/services/shared TestTopLevelFrameworkWinsOverDifferentCopies; tests/internal/services/intake TestTheFrameworkMatrixOfConfigContractAndOldCopies |
 | S01-131 | S01 tests | After a manual change the old signature is not accepted, and design and build run again | 4 | DONE | tests/internal/services/intake TestEveryStageRefusesToStartWhenTheFrameworkWasChanged, TestFrameworkChangeServiceYesWritesTheNewTargetAndSignsAgain; tests/e2e TestResumeStartsResearchAgainAfterAYesWithTheRealBinary |
-| S01-132 | S01 tests | With only Python 3.15 and no uv, CrewAI stops before research; with uv and 3.12 it is found and used | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForWithOnlyPython315AndNoUvIsRuntimeMissing, TestFindPythonForWithPython315AndUvPython312UsesUvsPython; compile_service_python_environment_test.go |
-| S01-133 | S01 tests | FORGE_PYTHON_COMMAND pointing to 3.15 gives an error for CrewAI and works for plain Python | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForForcedCommandThatDoesNotFit, TestFindPythonForPythonHasNoUpperLimit; product_environment_ready_test.go TestPrepareProductEnvironmentStopsForAForcedPythonThatDoesNotFit |
+| S01-132 | S01 tests | With only Python 3.15 and no uv, CrewAI stops before research; with uv and 3.12 it is found and used | 6 | TODO | |
+| S01-133 | S01 tests | FORGE_PYTHON_COMMAND pointing to 3.15 gives an error for CrewAI and works for plain Python | 6 | TODO | |
 | S01-134 | S01 tests | Editing framework in a signed intent.yaml fails the existing signature check first | 4 | DONE | tests/internal/services/intake TestEditingTheTargetOfASignedIntentFailsTheSignatureCheckFirst, TestAnEditedTargetFailsTheSignatureCheckFirst |
 | S01-135 | S01 tests | Each strategy builds the demo design without calling another strategy | 17 | TODO | |
 | S01-136 | S01 tests | An old intent without target still loads with the same hash | 4 | DONE | tests/internal/services/intake TestIntentWithoutTargetKeepsItsHashAndItsSignature |
@@ -147,7 +147,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S01-139 | S01 done when | A forced mismatch at each stage in the table stops the run | 5 | TODO | |
 | S01-140 | S01 done when | make verify passes | 23 | TODO | |
 | S01-141 | S01 decisions | Write ADRs: direct build per framework (replaces D1671 and D1673), and installing packages | 17 | TODO | |
-| S01-142 | S01 decisions | Open question: may Forge install packages in the project folder after asking once (suggested yes); record the decision | 6 | DONE | docs/decisions/0010-install-packages-in-the-project.md recorded decision; reviews/slice-06-validation-3.md and reviews/slice-06-review.md |
+| S01-142 | S01 decisions | Open question: may Forge install packages in the project folder after asking once (suggested yes); record the decision | 6 | TODO | |
 | S02-001 | S02 Part A / how it works | Forge has a box of ready-made tested building blocks; each block does one job; the AI only picks blocks and fills a small form | 16 | TODO | |
 | S02-002 | S02 Part A / how it works | Normal code checks the form; Forge turns each block into the right form for the user's framework so one design works in all six | 16 | TODO | |
 | S02-003 | S02 Part A / example | News email design: hourly trigger, read news, remove old and repeated, write summary, ask approval, send email, failure goes to the log | 16 | TODO | |
@@ -201,8 +201,8 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S02-051 | S02 step 4 / Agent SDK | Keep the tool guard, step limit and time limit of today's target for each agent step | 22 | TODO | |
 | S02-052 | S02 step 4 / Agent SDK | An agent never gets a send or write tool; it returns data and the engine sends after checks and approval | 22 | TODO | |
 | S02-053 | S02 step 4 / Agent SDK | Test once per model with the bench (S08) that a cheap model supports tools for agent.task, and say so during design if not | 22 | TODO | |
-| S02-054 | S02 step 5 / n8n versions | Use verified node versions: scheduleTrigger 1-1.4 with cron rule, rssFeedRead 1-1.2, httpRequest up to 4.5, filter and if 2-2.4, removeDuplicates 2, limit and aggregate 1 | 19 | TODO | |
-| S02-055 | S02 step 5 / n8n versions | Use chainLlm up to 1.9 with prompt; model, lmChatOpenRouter 1 with credential openRouterApi, gmail 2-2.2, dataTable 1-1.1 (confirm settings when building) | 19 | TODO | |
+| S02-054 | S02 step 5 / n8n versions | Use verified node versions: scheduleTrigger 1-1.4, rssFeedRead 1-1.2, httpRequest up to 4.5, filter and if 2-2.4, removeDuplicates 2, limit and aggregate 1 | 19 | TODO | |
+| S02-055 | S02 step 5 / n8n versions | Use chainLlm up to 1.9, lmChatOpenRouter 1 with credential openRouterApi, gmail 2-2.2, dataTable 1-1.1 (confirm settings when building) | 19 | TODO | |
 | S02-056 | S02 step 5 / n8n settings | Set required settings: rssFeedRead url; httpRequest method and url; filter and if conditions with if having two outputs | 19 | TODO | |
 | S02-057 | S02 step 5 / n8n settings | removeDuplicates operation removeItemsSeenInPreviousExecutions, logic removeItemsWithAlreadySeenKeyValues, dedupeValue; limit maxItems and keep; aggregate aggregateAllItemData | 19 | TODO | |
 | S02-058 | S02 step 5 / n8n settings | gmail send: sendTo, subject, emailType, message; sendAndWait: responseType approval, options.limitWaitTime | 19 | TODO | |
@@ -373,7 +373,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S04-046 | S04 part B step 4 | Set a 3-minute limit for the whole check step; unchecked facts stay unverified and the user is told how many | 13 | TODO | |
 | S04-047 | S04 part B step 4 | Update DecideClaimStatus and its tests | 13 | TODO | |
 | S04-048 | S04 part B step 4 | Facts from unverified sources must never pass as verified | 13 | TODO | |
-| S04-049 | S04 part B step 4 | With S10 read_page, Go copies the quote itself so old-style checking applies only to deep research and old pages | 28 | TODO | |
+| S04-049 | S04 part B step 4 | With S10 read_page, Go copies the quote itself so old-style checking applies only to deep research and old pages | 13 | TODO | |
 | S04-050 | S04 part B step 5 | Emit events directly from each worker through a small serialising sink (one goroutine writes) instead of the buffer | 13 | TODO | |
 | S04-051 | S04 part B step 5 | Add research_progress and judge_call events in the S08 format | 13 | TODO | |
 | S04-052 | S04 part B step 6 | Save answers in ~/.forge/cache/research/<target>-<version>/<question-hash>.json with source, quote and date | 29 | TODO | |
@@ -396,24 +396,24 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S04-069 | S04 done when | No silent period is longer than 15 seconds | 13 | TODO | |
 | S04-070 | S04 done when | Research plus checking takes under 3 minutes | 29 | TODO | |
 | S05-001 | S05 part A how it works 1 | Forge makes one design for the user's framework, starting from the template (S04) | 12 | TODO | |
-| S05-002 | S05 part A how it works 2 | Normal code checks the design against a rule list that includes everything the builder will refuse later | 8 | DONE | tests/internal/services/build TestLintAndBuildAgreeOnChangedDesigns (in tests/internal/app, about 1,100 changed designs), TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles; tests/internal/services/lintrules TestNewLintRulesEndsWithTheCanBeBuiltRule |
+| S05-002 | S05 part A how it works 2 | Normal code checks the design against a rule list that includes everything the builder will refuse later | 8 | TODO | |
 | S05-003 | S05 part A how it works 3 | A reviewer looks for other serious problems | 26 | TODO | |
 | S05-004 | S05 part A how it works 4 | Forge repairs only the wrong part and does not write the whole design again | 25 | TODO | |
 | S05-005 | S05 part A how it works 5 | User sees a short story of the workflow and accepts it or changes it | 12 | TODO | |
 | S05-006 | S05 part A example | Output shows the flow story, the framework note and a line like checks 17 of 17 passed with the approval rule kept | 12 | TODO | |
-| S05-007 | S05 part A problems table | Approve every email becoming first 3 is refused | 25 | TODO | |
+| S05-007 | S05 part A problems table | Approve every email becoming first 3 is refused | 12 | TODO | |
 | S05-008 | S05 part A problems table | A news step without an address is refused | 25 | TODO | |
 | S05-009 | S05 part A problems table | An approval screen with nothing to read is refused | 25 | TODO | |
 | S05-010 | S05 part A problems table | Two serious review problems are repaired or shown to the user instead of ignored | 26 | TODO | |
 | S05-011 | S05 part A problems table | A step the framework cannot do is found at design time instead of at the end | 25 | TODO | |
 | S05-012 | S05 part A problems table | A summary one character too long is shortened instead of rewriting the whole design | 25 | TODO | |
-| S05-013 | S05 part A problems table | A name the builder refuses such as digest instead of Digest is corrected automatically | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesRenamesTheKeyAndEveryUse, TestRunDesignCorrectsSchemaNamesWithoutAnotherModelCall; tests/internal/services/monitor TestUpdateCorrectsSchemaNamesWithoutAnotherModelCall |
+| S05-013 | S05 part A problems table | A name the builder refuses such as digest instead of Digest is corrected automatically | 8 | TODO | |
 | S05-014 | S05 part A later change | The chat suggests a small design change, shows it, and saves only after the user says yes | 26 | TODO | |
 | S05-015 | S05 part A later change | The suggestion output shows minus and plus lines, says all checks pass and rules stay the same, and asks yes or no | 26 | TODO | |
 | S05-016 | S05 part A later change | The chat can change only the design this way, never any file; it can never remove the approval or change the recipient | 26 | TODO | |
 | S05-017 | S05 part A unchanged | Saying show me alternatives still gives more designs | 12 | TODO | |
 | S05-018 | S05 part A unchanged | The final decision is the user's | 12 | TODO | |
-| S05-019 | S05 part B step 1 | Give the designer only blocks ready for the chosen framework plus the S01 framework page; it cannot choose a block it does not see | 16 | TODO | |
+| S05-019 | S05 part B step 1 | Give the designer only blocks ready for the chosen framework plus the S01 framework page | 12 | TODO | |
 | S05-020 | S05 part B step 1 | Run the framework validator before and after the design phase | 12 | TODO | |
 | S05-021 | S05 part B step 1 | Allow 1 to 3 variants with 1 as default in the pipeline, the agent tool and the internal forge design command | 12 | TODO | |
 | S05-022 | S05 part B step 1 | Replace fixed per-letter approval styles; every variant gets the approval line of the signed level | 12 | TODO | |
@@ -436,14 +436,14 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-039 | S05 part B step 3 | Rule L0-14 test_data refuses a check without good and bad examples or with a path nobody creates | 25 | TODO | |
 | S05-040 | S05 part B step 3 | Rule L0-15 trigger_output refuses a trigger promising fields the runtime does not give | 25 | TODO | |
 | S05-041 | S05 part B step 3 | Rule L0-16 truthful_effects refuses a step with effects none whose block writes or logs, using the block catalogue not text matching | 25 | TODO | |
-| S05-042 | S05 part B step 3 | Rule L0-17 can_be_built refuses everything the builder of the chosen framework would refuse | 8 | DONE | TestCanBeBuiltRuleReportsEveryProblemOfTheChosenFramework, TestCanBeBuiltRuleReportsAnUnknownFrameworkAsAFinding, TestCanBeBuiltRuleWithoutACheckerFailsClosed; tests/internal/app TestTheWiredAppLintsWithTheRealBuildCheckOfTheChosenFramework |
-| S05-043 | S05 part B step 3 | One CheckSpec function per framework returns all problems, writes nothing and starts no program; used by both lint and builder | 8 | DONE | tests/internal/services/build TestCheckSpecForFrameworkWritesNothingAndStartsNothing, TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles (six targets), TestCheckSpecForFrameworkAddsTheTypeScriptProblemsOnce |
-| S05-044 | S05 part B step 3 | Add CheckSpec to the CompileTarget interface | 8 | DONE | CompileTarget.CheckSpec in internal/types/compile_target.go; tests/internal/services/build TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles calls it on all six targets |
-| S05-045 | S05 part B step 3 | Move existing checks of compile-target/definitions and agent-sdk/guards.go into CheckSpec; Compile calls it first | 8 | DONE | tests/internal/services/build TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles (Compile refuses with the text of CheckSpec), TestCheckSpecRefusesTwoAgentsAndAnApprovalForTheAgentSDKTarget, TestCheckSpecReportsEveryProblemOfTheAgentSDKTargetInAFixedOrder |
-| S05-046 | S05 part B step 3 | CheckSpec returns all problems, not only the first | 8 | DONE | tests/internal/services/build TestCheckSpecReportsEveryProblemOfTheTypeScriptTargetInAFixedOrder, TestCheckSpecReportsEveryProblemOfTheAgentSDKTargetInAFixedOrder, TestCheckSpecReportsEveryProblemOfTheN8nTargetInAFixedOrder |
-| S05-047 | S05 part B step 3 | Lint reaches CheckSpec through an interface in internal/types wired in app.go so design imports no later phase | 8 | DONE | tests/internal/app TestTheWiredAppLintsWithTheRealBuildCheckOfTheChosenFramework, TestLintThroughTheAppRunsAllTenRules; the import order rule of make lint passes (0 issues at dea7c576) |
-| S05-048 | S05 part B step 3 | CheckSpec runs for each design before the user sees it and again in lint_spec | 8 | DONE | tests/internal/app TestTheWiredAppLintsWithTheRealBuildCheckOfTheChosenFramework (both lint services of the app); tests/internal/services/design TestProposalWithClashingSchemaNamesGoesToTheRepair, TestLintRepairAnswerGetsItsSchemaNamesCorrected |
-| S05-049 | S05 part B step 3 | If the build refuses a design that passed, say it is a Forge bug and do not ask the user to edit the design | 8 | DONE | tests/internal/services/build TestBuildRefusalAfterAPassedCheckSaysItIsAForgeBug, TestBuildRefusalOfADesignThatFailedTheCheckIsNotAForgeBug, TestCompileCallsOnlyAMissedRefusalAForgeBug |
+| S05-042 | S05 part B step 3 | Rule L0-17 can_be_built refuses everything the builder of the chosen framework would refuse | 8 | TODO | |
+| S05-043 | S05 part B step 3 | One CheckSpec function per framework returns all problems, writes nothing and starts no program; used by both lint and builder | 8 | TODO | |
+| S05-044 | S05 part B step 3 | Add CheckSpec to the CompileTarget interface | 8 | TODO | |
+| S05-045 | S05 part B step 3 | Move existing checks of compile-target/definitions and agent-sdk/guards.go into CheckSpec; Compile calls it first | 8 | TODO | |
+| S05-046 | S05 part B step 3 | CheckSpec returns all problems, not only the first | 8 | TODO | |
+| S05-047 | S05 part B step 3 | Lint reaches CheckSpec through an interface in internal/types wired in app.go so design imports no later phase | 8 | TODO | |
+| S05-048 | S05 part B step 3 | CheckSpec runs for each design before the user sees it and again in lint_spec | 8 | TODO | |
+| S05-049 | S05 part B step 3 | If the build refuses a design that passed, say it is a Forge bug and do not ask the user to edit the design | 8 | TODO | |
 | S05-050 | S05 part B step 3 | Strengthen L0-02: reading an optional field is an error when the reader has no default | 25 | TODO | |
 | S05-051 | S05 part B step 3 | A binding may mark optional with a trailing question mark such as send.out.error? and the runtime passes null | 25 | TODO | |
 | S05-052 | S05 part B step 4 | Move everything code can check (model names, edges, bindings, rate-limit links) out of the reviewer rubric into lint | 26 | TODO | |
@@ -455,10 +455,10 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-058 | S05 part B step 4 | Record the reversal of decision D08 in this feature's decisions.md with the reason | 26 | TODO | |
 | S05-059 | S05 part B step 5 | Too-long summary is cut at a sentence end in Go, full text kept in the variant file, never resent to the model | 25 | TODO | |
 | S05-060 | S05 part B step 5 | Other text limits use the same cut rule; structural errors still go back to the model | 25 | TODO | |
-| S05-061 | S05 part B step 5 | Go normalises schema names (digest to Digest, news_item to NewsItem) and updates every reference in the same step | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesRenamesTheKeyAndEveryUse, TestNormalizeSchemaNamesDoesNotChangeItsInput, TestNormalizeSchemaNamesLeavesCorrectNamesUntouched |
-| S05-062 | S05 part B step 5 | The name form is used by all six frameworks | 8 | DONE | tests/internal/services/build TestCheckSpecRefusesASchemaNameTheGeneratedCodeUses, TestLintAndBuildAgreeOnChangedDesigns (in tests/internal/app); tests/internal/services/design TestNormalizeSchemaNamesAvoidsNamesOfTheGeneratedCode |
-| S05-063 | S05 part B step 5 | If two names would become equal, report it and change nothing | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesReportsTwoNamesThatWouldBecomeEqual, TestProposalWithClashingSchemaNamesGoesToTheRepair |
-| S05-064 | S05 part B step 5 | Name correction needs no model call and no question and is shown as one line | 8 | DONE | tests/internal/services/design TestRunDesignCorrectsSchemaNamesWithoutAnotherModelCall, TestDescribeSchemaRenamesGivesOneLine; tests/internal/cli/designcommands TestDesignCommandPrintsTheSchemaRenameLineOnlyWhenNoQuestionWasAsked |
+| S05-061 | S05 part B step 5 | Go normalises schema names (digest to Digest, news_item to NewsItem) and updates every reference in the same step | 8 | TODO | |
+| S05-062 | S05 part B step 5 | The name form is used by all six frameworks | 8 | TODO | |
+| S05-063 | S05 part B step 5 | If two names would become equal, report it and change nothing | 8 | TODO | |
+| S05-064 | S05 part B step 5 | Name correction needs no model call and no question and is shown as one line | 8 | TODO | |
 | S05-065 | S05 part B step 5 | Repairs return a patch (changes list) not the whole design | 25 | TODO | |
 | S05-066 | S05 part B step 5 | Supported patch operations: set, remove, add_node, remove_node, add_edge, remove_edge | 25 | TODO | |
 | S05-067 | S05 part B step 5 | Go applies a patch all or none, then runs every check again | 25 | TODO | |
@@ -510,10 +510,10 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-113 | S05 tests crewai | Every spec CheckSpec accepts also compiles for CrewAI, run with all example designs | 20 | TODO | |
 | S05-114 | S05 tests langgraph | Every spec CheckSpec accepts also compiles for LangGraph, run with all example designs | 21 | TODO | |
 | S05-115 | S05 tests agent-sdk | Every spec CheckSpec accepts also compiles for Agent SDK, run with all example designs | 22 | TODO | |
-| S05-116 | S05 tests | digest used by three steps becomes Digest everywhere without a model call | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesRenamesTheKeyAndEveryUse (digest in three steps), TestRunDesignCorrectsSchemaNamesWithoutAnotherModelCall |
-| S05-117 | S05 tests | digest together with Digest is reported | 8 | DONE | tests/internal/services/design TestNormalizeSchemaNamesReportsTwoNamesThatWouldBecomeEqual |
-| S05-118 | S05 tests | Three wrong parts give three problems at once | 8 | DONE | tests/internal/services/build TestCheckSpecReportsEveryProblemOfTheTypeScriptTargetInAFixedOrder |
-| S05-119 | S05 tests | on_fail tell the owner fails lint, not the build | 8 | DONE | tests/internal/app TestTheWiredAppLintsWithTheRealBuildCheckOfTheChosenFramework (tell the owner); tests/internal/services/build TestEveryTargetRefusesAnOnFailTextWithoutAKnownForm |
+| S05-116 | S05 tests | digest used by three steps becomes Digest everywhere without a model call | 8 | TODO | |
+| S05-117 | S05 tests | digest together with Digest is reported | 8 | TODO | |
+| S05-118 | S05 tests | Three wrong parts give three problems at once | 8 | TODO | |
+| S05-119 | S05 tests | on_fail tell the owner fails lint, not the build | 8 | TODO | |
 | S05-120 | S05 tests | repair_spec refuses to remove the approval | 26 | TODO | |
 | S05-121 | S05 tests | repair_spec refuses to change the recipient | 26 | TODO | |
 | S05-122 | S05 tests | repair_spec refuses to accept a path | 26 | TODO | |
@@ -525,7 +525,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-128 | S05 done when | The demo request gives one design that passes lint with at most one patch round | 25 | TODO | |
 | S05-129 | S05 done when | No design can be weaker than the signed approval level | 25 | TODO | |
 | S05-130 | S05 done when | Every rule above has one failing and one passing example | 25 | TODO | |
-| S05-131 | S05 done when | No design that passed lint is refused by the builder | 8 | DONE | tests/internal/services/build TestLintAndBuildAgreeOnChangedDesigns (in tests/internal/app), TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles; older designs: tests/e2e TestAnOldProjectWithARecordSchemaBuildsAndReinstallsWithTheRealBinary |
+| S05-131 | S05 done when | No design that passed lint is refused by the builder | 8 | TODO | |
 | S05-132 | S05 done when | A small design error is repaired with one yes and without a new design | 26 | TODO | |
 | S06-001 | S06 part A how it works 1 | Before details are written Forge runs the whole chain once with sample data so broken connections show in the first minute | 18 | TODO | |
 | S06-002 | S06 part A how it works 2 | After each finished step the whole chain is run again | 18 | TODO | |
@@ -542,32 +542,32 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S06-013 | S06 part A proof sheet | Proof sheet row: one real email to the user shows not done yet and says send one test | 18 | TODO | |
 | S06-014 | S06 part A proof sheet | A test that did not run says not done and is never shown as passed | 18 | TODO | |
 | S06-015 | S06 part A what you will see | A failed simulation says Failed 0 of 24 runs worked and names the first problem step and cause | 3 | DONE | tests/internal/cli/simulatecommands/simulate_command_honest_test.go TestSimulateCommandShowsZeroOfTwentyFourAndTheHarnessExitCode; tests/internal/services/simulate/simulation_honest_test.go TestSimulatePhaseErrorNamesTheFirstProblem |
-| S06-016 | S06 part A what you will see | An approved email is exactly the email that is sent | 14 | DONE | internal/assets/conformance/runtime_cases/approval-holds-the-payload-the-send-will-use-with-its-hash.json, approval-with-a-different-send-payload-is-refused.json, approval-refuses-a-later-known-send-input.json, approval-covers-two-sequential-writes.json; runners internal/assets/typescript/tests/runtime_cases/runtime_cases.test.ts and internal/assets/python/tests/test_runtime_cases.py; test-runtime pass (TS 1012, Python 300) |
+| S06-016 | S06 part A what you will see | An approved email is exactly the email that is sent | 14 | TODO | |
 | S06-017 | S06 part A unchanged | A real email needs the user's clear yes and goes only to the user | 18 | TODO | |
 | S06-018 | S06 part A unchanged | Forge does not test speed or heavy use | 18 | TODO | |
 | S06-019 | S06 part B correction | A new check step passes its first build without a person writing files by hand (named, path and empty bad-examples cases all handled) | 15 | TODO | |
-| S06-020 | S06 part B correction | notifyFailure works only when the notify setting names a connector; a line of logs answer must map to a log target | 14 | DONE | internal/assets/conformance/runtime_cases/log-target-writes-one-line.json; tests/internal/services/build/runtime_rendered_cases_test.go TestSharedRuntimeCasesRunInRenderedProducts |
-| S06-021 | S06 part B part 1 | Fix each runtime fault in both the TypeScript and Python runtimes in the same change | 14 | DONE | internal/assets/conformance/runtime_cases/index.json 72 shared cases read by both runners: typescript node --test tests/runtime_cases/runtime_cases.test.ts pass 75; python pytest tests/test_runtime_cases.py pass 226; TestSharedRuntimeCasesRunInRenderedProducts |
-| S06-022 | S06 part B part 1 | Write cases once as shared JSON files (small workflow, input, expected result) read by both TypeScript and Python tests | 14 | DONE | internal/assets/conformance/runtime_cases/index.json 72 shared JSON cases with workflow, answers, runs expected; both TypeScript and Python runners read every file (test_runtime_cases.py and runtime_cases.test.ts) |
+| S06-020 | S06 part B correction | notifyFailure works only when the notify setting names a connector; a line of logs answer must map to a log target | 14 | TODO | |
+| S06-021 | S06 part B part 1 | Fix each runtime fault in both the TypeScript and Python runtimes in the same change | 14 | TODO | |
+| S06-022 | S06 part B part 1 | Write cases once as shared JSON files (small workflow, input, expected result) read by both TypeScript and Python tests | 14 | TODO | |
 | S06-023 | S06 part B part 1 | n8n gets the same behaviour from the S02 writers | 19 | TODO | |
-| S06-024 | S06 part B part 1 step 1 | Trigger returns fired_at, run_id, run_date (workflow time zone), window_start and window_end | 14 | DONE | tests/internal/assets/trigger_output_schema_test.go TestTriggerOutputSchemaIsPublishedWithTheFiveFields; shared cases trigger_* in internal/assets/conformance/runtime_cases; TS/Python trigger_window tests |
-| S06-025 | S06 part B part 1 step 1 | Window starts at the end of the last successful run, or at fired_at minus one interval on the first run | 14 | DONE | shared cases trigger-window-* (first run, after failed/good run, midnight, DST, cron); internal/assets/typescript/runtime/trigger_window.test.ts and internal/assets/python/tests/test_runtime_cases.py |
-| S06-026 | S06 part B part 1 step 1 | Publish a fixed TriggerOutput schema that lint rule L0-15 checks against | 14 | DONE | tests/internal/assets/trigger_output_schema_test.go TestTriggerOutputSchemaIsPublishedWithTheFiveFields, TestRuntimeTriggerOutputSchemaMatchesThePublishedSchema; internal/assets/schemas/trigger_output.schema.json |
-| S06-027 | S06 part B part 1 step 1 | Validate each step's output against its schema at run time so a wrong shape fails at its source | 14 | DONE | shared output shape cases in internal/assets/conformance/runtime_cases/output-shape-*.json; internal/assets/typescript/project/src/forge/output_shape.ts and python output_shape.py; TestSharedRuntimeCasesRunInRenderedProducts |
-| S06-028 | S06 part B part 1 step 2 | The generated trigger test compares with the schema, not a copy of the code's behaviour | 14 | DONE | tests/internal/services/build/runtime_rendered_cases_test.go TestGeneratedTriggerTestRefusesADriftedTriggerOutputSchema, TestGeneratedTriggerTestRefusesADriftedTriggerValue |
-| S06-029 | S06 part B part 1 step 3 | Handle route(x) failure routes for every step kind | 14 | DONE | shared cases route-action-read/write/agent/branch/llm/map/store/transform/wait/check and route-only-successor-runs-on-success-and-failure.json in both runtimes; tests/internal/services/build/runtime_fixes_lint_test.go |
-| S06-030 | S06 part B part 1 step 3 | On error save error_code, message and failed_node as the failed step's error output and open only the edge to x | 14 | DONE | shared case route-action-read-failure-runs-only-the-failure-step.json asserts outputs_contain.under_test error_code/message/failed_node and output hashes; TS/Python run_workflow |
-| S06-031 | S06 part B part 1 step 3 | On success never open the failure edge | 14 | DONE | shared case route-success-never-runs-the-failure-step.json; route-only-successor-runs-on-success-and-failure.json |
-| S06-032 | S06 part B part 1 step 3 | The run still ends as failed after the failure step with the first error as the reason | 14 | DONE | shared cases route-failure-step-fails-too-keeps-the-first-error.json, resume-after-kill-inside-a-routed-failure-step-stays-failed.json |
-| S06-033 | S06 part B part 1 step 4 | A binding ending in question mark gives null when the field is absent; all others still fail | 14 | DONE | shared cases optional-binding-absent-field-gives-null.json, optional-binding-null-field-gives-null.json, normal-binding-absent-field-still-fails.json; tests/internal/services/build/runtime_fixes_lint_test.go TestBindingPatternsKnowTheOptionalMarker, TestOptionalBindingReachesTheNodeDefinitions; bindings_rule_optional_test.go |
-| S06-034 | S06 part B part 1 step 5 | Answers like line of logs become the built-in target log: that writes one line to logs/failures.log | 14 | DONE | shared cases log-target-writes-one-line.json, log-target-hides-a-secret-in-the-message.json, log-target-two-processes-write-two-whole-lines.json, log-target-replaying-a-failed-run-adds-one-line.json; TS/Python failure_log |
+| S06-024 | S06 part B part 1 step 1 | Trigger returns fired_at, run_id, run_date (workflow time zone), window_start and window_end | 14 | TODO | |
+| S06-025 | S06 part B part 1 step 1 | Window starts at the end of the last successful run, or at fired_at minus one interval on the first run | 14 | TODO | |
+| S06-026 | S06 part B part 1 step 1 | Publish a fixed TriggerOutput schema that lint rule L0-15 checks against | 14 | TODO | |
+| S06-027 | S06 part B part 1 step 1 | Validate each step's output against its schema at run time so a wrong shape fails at its source | 14 | TODO | |
+| S06-028 | S06 part B part 1 step 2 | The generated trigger test compares with the schema, not a copy of the code's behaviour | 14 | TODO | |
+| S06-029 | S06 part B part 1 step 3 | Handle route(x) failure routes for every step kind | 14 | TODO | |
+| S06-030 | S06 part B part 1 step 3 | On error save error_code, message and failed_node as the failed step's error output and open only the edge to x | 14 | TODO | |
+| S06-031 | S06 part B part 1 step 3 | On success never open the failure edge | 14 | TODO | |
+| S06-032 | S06 part B part 1 step 3 | The run still ends as failed after the failure step with the first error as the reason | 14 | TODO | |
+| S06-033 | S06 part B part 1 step 4 | A binding ending in question mark gives null when the field is absent; all others still fail | 14 | TODO | |
+| S06-034 | S06 part B part 1 step 5 | Answers like line of logs become the built-in target log: that writes one line to logs/failures.log | 14 | TODO | |
 | S06-035 | S06 part B part 1 step 5 | Intake (S03) maps the words to the log target | 24 | TODO | |
-| S06-036 | S06 part B part 1 step 6 | Save each step output in runs/<run-id>/outputs/<node>.json | 14 | DONE | shared cases step output files and hashes in internal/assets/conformance/runtime_cases; internal/assets/typescript/project/src/forge/step_outputs.ts and python step_outputs.py; TestSharedRuntimeCasesRunInRenderedProducts |
-| S06-037 | S06 part B part 1 step 6 | A resumed run loads finished steps and continues after them; a step reruns only when its output file is missing | 14 | DONE | shared cases resume-after-kill-*; internal/assets/python/tests/test_runtime_cases.py and TS runtime_cases.test.ts; resume-after-kill-inside-a-routed-failure-step-stays-failed.json |
-| S06-038 | S06 part B part 1 step 6 | Check a hash of the output file so an edited file is refused | 14 | DONE | shared cases output_file_edited/refused in runtime_cases; tests/internal/services/build/runtime_rendered_cases_test.go |
-| S06-039 | S06 part B part 1 step 7 | Save the approval payload with a SHA-256 hash | 14 | DONE | shared case approval-holds-the-payload-the-send-will-use-with-its-hash.json; TS/Python approval_payload.ts/py |
-| S06-040 | S06 part B part 1 step 7 | The sending step must use the same payload; if the hash differs stop with approval_mismatch | 14 | DONE | shared cases approval-with-a-different-send-payload-is-refused.json, approval-refuses-a-later-known-send-input.json, approval-with-an-edited-payload-is-refused-and-nothing-is-sent.json, approval-covers-two-sequential-writes.json |
-| S06-041 | S06 part B part 1 | Update runtime/, project/src/forge/, the Python runtime, their tests and golden files together; make test-runtime covers them | 14 | DONE | make test-runtime pass (TS 1012 pass, Python 300 passed); golden typescript updated only for changed runtime; pytest tests/test_runtime_cases.py; TestSharedRuntimeCasesRunInRenderedProducts |
+| S06-036 | S06 part B part 1 step 6 | Save each step output in runs/<run-id>/outputs/<node>.json | 14 | TODO | |
+| S06-037 | S06 part B part 1 step 6 | A resumed run loads finished steps and continues after them; a step reruns only when its output file is missing | 14 | TODO | |
+| S06-038 | S06 part B part 1 step 6 | Check a hash of the output file so an edited file is refused | 14 | TODO | |
+| S06-039 | S06 part B part 1 step 7 | Save the approval payload with a SHA-256 hash | 14 | TODO | |
+| S06-040 | S06 part B part 1 step 7 | The sending step must use the same payload; if the hash differs stop with approval_mismatch | 14 | TODO | |
+| S06-041 | S06 part B part 1 | Update runtime/, project/src/forge/, the Python runtime, their tests and golden files together; make test-runtime covers them | 14 | TODO | |
 | S06-042 | S06 part B part 2 | Add fourth built-in check runs_succeed: every planned run without an injected fault must succeed | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'one failed planned run among 24 still fails the simulation', 'failures only in runs with injected faults still complete with exit 0'; tests/internal/services/simulate/simulation_honest_test.go TestSimulateCompletedLabelWithAFailedPlannedRunStillFailsRunsSucceed |
 | S06-043 | S06 part B part 2 | A run waiting for approval is counted separately; in simulation decideApproval answers so waiting is also a failure | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'an unanswered approval is counted apart and the simulation exits 4', 'an approved approval is not counted as waiting'; tests/internal/services/simulate/simulation_honest_test.go TestSimulateManyFailureReasonsAreCutAndApprovalsAreCounted |
 | S06-044 | S06 part B part 2 | Write status failed when runs_succeed fails | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'a workflow whose steps always fail exits 4 with status failed' |
@@ -618,10 +618,10 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S06-089 | S06 tests | A workflow whose steps always fail gives exit 4, 0 of 24 and a failed phase | 3 | DONE | internal/assets/typescript/runtime/sim/run_simulation_honest.test.ts 'a workflow whose steps always fail exits 4 with status failed', 'the printed line of a failed simulation says 0 of 24 runs worked'; tests/internal/services/simulate/simulation_honest_test.go TestSimulatePhaseExitFourIsANormalPhaseFailure |
 | S06-090 | S06 tests | Every scenario gives the same result in the Node and the Python runner | 18 | TODO | |
 | S06-091 | S06 tests | A CrewAI product whose AI step does not call CrewAI fails the proof | 20 | TODO | |
-| S06-092 | S06 tests | Approve, change the saved payload, resume gives approval_mismatch | 14 | DONE | shared cases approval-with-a-different-send-payload-is-refused.json, approval-with-an-edited-payload-is-refused-and-nothing-is-sent.json; validation probe approval_mismatch |
-| S06-093 | S06 tests | After approval the news step is not called again | 14 | DONE | shared cases resume-after-approval-does-not-fetch-the-news-again, resume-after-kill-*; both runtimes |
-| S06-094 | S06 tests | Success of send_email never runs log_failure | 14 | DONE | shared case route-success-never-runs-the-failure-step.json; route-only-successor-runs-on-success-and-failure.json |
-| S06-095 | S06 tests | Failure of send_email runs log_failure exactly once | 14 | DONE | shared case route-action-read-failure-runs-only-the-failure-step.json run log_failure exactly once; route-failure-step-fails-too-keeps-the-first-error.json |
+| S06-092 | S06 tests | Approve, change the saved payload, resume gives approval_mismatch | 14 | TODO | |
+| S06-093 | S06 tests | After approval the news step is not called again | 14 | TODO | |
+| S06-094 | S06 tests | Success of send_email never runs log_failure | 14 | TODO | |
+| S06-095 | S06 tests | Failure of send_email runs log_failure exactly once | 14 | TODO | |
 | S06-096 | S06 tests | A check step with generated examples passes its first build with a correct body | 15 | TODO | |
 | S06-097 | S06 tests | A check step with generated examples fails with a body that always says yes | 15 | TODO | |
 | S06-098 | S06 done when typescript | Demo workflow passes every proof sheet row except the real email in TypeScript | 18 | TODO | |
@@ -730,41 +730,41 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S07-096 | S07 done when | No prompt is over its size limit | 30 | TODO | |
 | S08-001 | S08 section 1 step 1 | Fetch model prices from OpenRouter public list at login, refresh weekly, save id/input/output/cache prices with date in ~/.forge/cache/model_prices.json | 1 | DONE | tests/internal/services/shared/model_price_service_test.go TestRefreshModelPricesSavesTheListAndTheLookupFindsIt; tests/internal/services/shared/login_service_model_prices_test.go TestLoginRefreshesTheModelPricesAfterAnAcceptedKey; tests/internal/adapters/openrouteradapters/model_price_fetcher_test.go TestFetchModelPricesReadsPerMillionPricesAndSkipsUnusableEntries |
 | S08-002 | S08 section 1 step 1 | The price request sends no project data | 1 | DONE | tests/internal/adapters/openrouteradapters/model_price_fetcher_test.go TestFetchModelPricesSendsNoKeyAndNoProjectData |
-| S08-003 | S08 section 1 step 2 | Replace cost_usd in Go adapter: PriceUsage with the real model's price | 1 | DONE | tests/internal/services/shared TestRunsAndSpansArePricedWithPriceUsage, TestTheMonthlyProjectionIsPricedWithPriceUsage, TestPriceReportedUsageUsesTheRecordedCostOfHelperCalls |
+| S08-003 | S08 section 1 step 2 | Replace cost_usd in Go adapter: PriceUsage with the real model's price | 1 | TODO | |
 | S08-004 | S08 section 1 step 2 | Never use the SDK total_cost_usd figure for a non-Claude model | 1 | DONE | tests/internal/services/shared/run_cost_service_test.go TestPriceRunOfANonClaudeModelUsesItsOwnListPrice; tests/internal/adapters/coreadapters/sidecar_core_adapter_pricer_test.go TestRunReturnsThePricedUsage |
 | S08-005 | S08 section 1 step 2 | With no price save cost_usd null and cost_source unknown, never 0 | 1 | DONE | tests/internal/adapters/coreadapters/sidecar_core_adapter_pricer_test.go TestRunWritesNullForAnUnknownPrice; tests/internal/services/shared TestRunFinishedWithAnUnknownCostCountsTokensAndStoresNull |
 | S08-006 | S08 section 1 step 3 | Compare Forge token counts with OpenRouter's record for test calls; check helper calls, web page reading, first turns, output retries; record finding in spec | 1 | DONE | live comparison of 2026-12-17, written in specs/S08 section 1 step 3 (tokens of all 11 readable calls equal; title call, page read and output retry counted); tests/internal/services/shared/run_cost_service_test.go TestPriceRunCountsHelperModelsAndSubtractsSavedTotals |
-| S08-007 | S08 section 1 step 3 | Find why research runs show 2.4 to 3.4 times more cost than their recorded tokens explain | 1 | DONE | Cause found and recomputed from the old runs (total 4.679 USD against 1.587 from tokens; 32 web searches and 53 page reads were not in the tokens), see reviews/slice-01b-validation.md; held by tests/e2e TestHelperCallCostIsExactWhenTheSDKSendsTelemetry and tests/internal/services/shared TestPriceReportedUsageAddsTheHelperCallsOfAnEarlyEnd |
+| S08-007 | S08 section 1 step 3 | Find why research runs show 2.4 to 3.4 times more cost than their recorded tokens explain | 1 | TODO | |
 | S08-008 | S08 section 1 step 4 | Save run_cost_usd (this run) and session_cost_usd (session total) on each event | 1 | DONE | tests/internal/services/shared TestPriceRunOfTheDemoResumedSessionSplitsRunAndSessionCost, TestRunFinishedSavesTheSourceOfTheSessionCost |
 | S08-009 | S08 section 1 step 4 | Resumed run reports own cost and session total correctly (build total subtracts earlier part, event must too) | 1 | DONE | tests/internal/services/shared TestPriceRunOfTheDemoResumedSessionSplitsRunAndSessionCost, TestStoppedRunAddsItsTokensToTheSavedSessionTotals, TestPriceReportedUsageSubtractsTheSavedSession |
-| S08-010 | S08 section 1 step 5 | Codex calls have no price: count calls and tokens and show on their own line | 2 | DONE | tests/internal/commands/cost_command_codex_test.go TestUsageSummaryShowsCodexOnItsOwnLine; tests/internal/services/shared/event_log_service_codex_test.go TestEmitCountsTheTokensOfCodexCallsOnly; reviews/slice-02a-validation-2.md status line "Codex: 15 calls, 307,500 tokens, no price" |
+| S08-010 | S08 section 1 step 5 | Codex calls have no price: count calls and tokens and show on their own line | 2 | TODO | |
 | S08-011 | S08 section 1 usage type | Usage gets CostUSD pointer and CostSource (openrouter_list_price, claude_list_price, unknown); fallback allowed: keep number and use unknown as signal | 1 | DONE | tests/internal/adapters/coreadapters/sidecar_core_adapter_pricer_test.go TestRunReturnsThePricedUsage, TestRunWritesNullForAnUnknownPrice; tests/internal/services/shared TestPriceRunUsesTheReportedCost |
 | S08-012 | S08 section 1 legacy | Mark old event files cost_source legacy_sdk and do not mix them with new totals | 1 | DONE | tests/internal/repositories/sharedrepositories TestEventRepositoryReadsAnOldRunCostAsLegacy, TestUpgradeProjectStateMovesTheOldBuildCostToTheLegacyField; tests/internal/cli/sharedcommands TestStatusShowsUnknownAndLegacyBuildCostApart |
 | S08-013 | S08 section 1 limits | Spending limits must not treat unknown price as free; use a token limit when price unknown | 1 | DONE | tests/internal/services/monitor TestCheckMonitorsTripsWhenUnknownCostTokensPassTheTokenLimit, TestCheckMonitorsAddsTheKnownShareAndTheUnpricedTokenShare; tests/internal/services/deploy TestEvaluateShipRuleDoesNotTakeAnUnknownCostAsFree |
-| S08-014 | S08 section 2 bullet 1 | Send events when they happen; parallel workers share one sink with one writer | 2 | DONE | tests/internal/services/research/research_facet_service_live_events_test.go TestRunFacetsSendsWorkerEventsToTheSinkWhileTheWorkersStillRun; tests/internal/services/shared/event_log_service_live_events_test.go TestEmitFromParallelWorkersGivesUniqueRisingSeqAndDifferentTimes |
-| S08-015 | S08 section 2 bullet 2 | Every event gets seq, phase and elapsed_ms; keep old fields; raise event schema version | 2 | DONE | tests/internal/services/shared/event_log_service_live_events_test.go TestEmitWritesVersionTwoWithTheOldFieldsAndTheNewOnes, TestEmitStampsTheTimeSinceTheRunStarted, TestEmitStampsTheCurrentPhase |
-| S08-016 | S08 section 2 event types | New event types phase_started and phase_finished (result, time) | 2 | DONE | tests/internal/services/shared/event_emitting_phase_service_test.go TestPhaseServiceEmitsStartedAndFinishedWithTheDuration, TestPhaseServiceEmitsFinishedWithResultFailedWhenThePhaseIsBlocked |
-| S08-017 | S08 section 2 event types | New event type progress (label, done, total) for long work | 2 | DONE | tests/internal/services/build/build_service_progress_test.go TestBuildSendsProgressForEveryNode; tests/internal/services/verify/verify_service_progress_test.go TestVerifySendsProgressForItsLayers; tests/internal/services/simulate/simulation_service_progress_test.go TestSimulationSendsProgressAroundTheHarness |
-| S08-018 | S08 section 2 event types | New event type model_call for every judge, review and helper call (role, provider, model, tokens, time, result) | 2 | DONE | tests/internal/adapters/judge_adapter_events_test.go TestEveryJudgeKindSendsExactlyOneModelCallPerCall; tests/internal/adapters/judgeadapters/event_emitting_judge_adapter_test.go TestEventEmittingJudgeSendsOneModelCallForASuccessfulCall; tests/internal/services/agent/agent_helper_model_call_test.go TestChatHelperCallsSendOneModelCallEach; tests/internal/adapters/eventadapters/event_types_v2_test.go TestModelCallWithAnUnknownCostHasANullCostNotZero |
-| S08-019 | S08 section 2 event types | New event type repair (cause, attempt) | 2 | DONE | tests/internal/services/verify/fix_loop_service_repair_event_test.go TestRunFixLoopSendsOneRepairEventPerTry; tests/internal/services/design/design_service_live_events_test.go TestProposeVariantsSendsARepairEventForABadProposal, TestProposeVariantsSendsARepairEventForALintError; tests/internal/services/monitor/update_service_repair_event_test.go TestUpdateSendsARepairEventForABadProposal; tests/internal/services/adopt/script_inference_model_call_test.go TestInferSpecFromScriptSendsOneRepairEventForTheRepair |
-| S08-020 | S08 section 2 event types | New event type waiting_for_user (question id) | 2 | DONE | tests/internal/adapters/prompteradapters/waiting_event_prompter_test.go TestWaitingEventPrompterSendsStartAndEndWithTheWaitingTime, TestWaitingEventPrompterEndsTheWaitingWhenTheQuestionIsCancelled; tests/internal/services/shared/event_log_service_live_events_test.go TestEmitAcceptsEveryNewEventTypeWithItsPayload |
+| S08-014 | S08 section 2 bullet 1 | Send events when they happen; parallel workers share one sink with one writer | 2 | TODO | |
+| S08-015 | S08 section 2 bullet 2 | Every event gets seq, phase and elapsed_ms; keep old fields; raise event schema version | 2 | TODO | |
+| S08-016 | S08 section 2 event types | New event types phase_started and phase_finished (result, time) | 2 | TODO | |
+| S08-017 | S08 section 2 event types | New event type progress (label, done, total) for long work | 2 | TODO | |
+| S08-018 | S08 section 2 event types | New event type model_call for every judge, review and helper call (role, provider, model, tokens, time, result) | 2 | TODO | |
+| S08-019 | S08 section 2 event types | New event type repair (cause, attempt) | 2 | TODO | |
+| S08-020 | S08 section 2 event types | New event type waiting_for_user (question id) | 2 | TODO | |
 | S08-021 | S08 section 2 event types | New event type framework_check at start and end of each stage (stage, expected, found, source, result) | 2 | TODO | |
 | S08-022 | S08 section 2 event types | New event type tool_limit when a tool limit is reached (role, tool, count) | 2 | TODO | |
-| S08-023 | S08 section 2 bullet 4 | waiting_for_user separates waiting time from working time | 2 | DONE | tests/internal/services/shared/run_time_split_log_test.go TestFinishingARunLogsWorkingAndWaitingTimeSeparately; validation evidence working_ms=20000 waiting_ms=40000 |
-| S08-024 | S08 section 2 bullet 5 | Give Judge an event sink and remove discardEventSink (also the Codex judge has none) | 2 | DONE | tests/internal/adapters/judgeadapters/event_emitting_judge_adapter_test.go TestEventEmittingJudgeSendsOneModelCallForASuccessfulCall, TestEventEmittingJudgeSendsOneModelCallForAFailedCall; tests/internal/adapters/judge_adapter_events_test.go TestEveryJudgeKindSendsExactlyOneModelCallPerCall, TestAFailingJudgeStillSendsOneModelCall |
-| S08-025 | S08 section 2 bullet 6 | Send num_turns from the sidecar; extend protocol schema, both sidecars and conformance tests | 2 | DONE | tests/internal/adapters/coreadapters/sidecar_core_adapter_num_turns_test.go TestRunTakesNumTurnsFromTheSidecarResult; tests/internal/sidecar/conformance_test.go TestGoClientReplaysEveryConformanceTranscript; reviews/slice-02a-validation-2.md sidecar tests for num_turns and thinking TypeScript 12 and Python 29 passed |
-| S08-026 | S08 section 2 bullet 7 | Never save thinking text; save only its tokens, time and level | 2 | DONE | tests/internal/adapters/eventadapters/event_types_v2_test.go TestModelCallKeepsThinkingTokensAndLevelButNoThinkingText; sidecars/python/tests/test_event_mapper_thinking.py test_to_forge_events_never_puts_the_text_of_a_thinking_block_into_any_event; reviews/slice-02a-validation-2.md sidecar tests for num_turns and thinking TypeScript 12 and Python 29 passed |
-| S08-027 | S08 section 2 bullet 8 | Keep the cut text in the event and save full text once in runs/run-id/texts/hash.txt | 2 | DONE | tests/internal/services/shared/eventtexts/event_texts_test.go TestLongTextIsSavedInFullAndTheEventKeepsTheCutAndAHash, TestTheSameLongTextTwiceGivesOneFile, TestAHashFromTheSidecarIsNeverTrusted, TestTheTextRepositoryRefusesPathsOutsideTheTextsFolder; TestATextAboveTheLimitIsNotSavedAndTheEventSaysItWasTooLong |
-| S08-028 | S08 section 2 bullet 8 | Long text passes the same secret removal before saving in event and text file | 2 | DONE | tests/internal/services/shared/eventtexts/event_texts_test.go TestASecretIsInNeitherTheEventNorTheFileAlsoAcrossTheCut, TestTheCutTextOfTheEventStillEndsInTheSuffixAfterTheSecretWasRemoved; event_texts_keys_test.go TestAnEscapedThinkingKeyIsRemoved; observed_text_test.go TestTheListenerSeesTheCleanedCutTextNotAPartialSecret |
-| S08-029 | S08 section 2 bullet 9 | Heartbeat: after 15 seconds without an event show current label and elapsed time | 2 | DONE | tests/internal/services/shared/heartbeat/heartbeat_test.go TestThirtySilentSecondsGiveAHeartbeatWithTheLabelAndTheTime, TestTheHeartbeatComesAfterFifteenSecondsAndThenEveryFifteenSeconds, TestThereIsNoHeartbeatWhileWaitingForTheUser; tests/internal/cli/heartbeat_login_test.go TestLoginDoesNotPrintAHeartbeatWhileWaitingForInput; tests/internal/cli/agentcommands/heartbeat_test.go TestPrintModePrintsAHeartbeatAfterFifteenSilentSeconds |
-| S08-030 | S08 section 2 research events | Research events are no longer held back until the end (forwardFacetEvents) | 2 | DONE | tests/internal/services/research/research_facet_service_live_events_test.go TestRunFacetsSendsWorkerEventsToTheSinkWhileTheWorkersStillRun, TestRunFacetsKeepsEveryWorkerEventAndLogsNoDroppedWarning |
+| S08-023 | S08 section 2 bullet 4 | waiting_for_user separates waiting time from working time | 2 | TODO | |
+| S08-024 | S08 section 2 bullet 5 | Give Judge an event sink and remove discardEventSink (also the Codex judge has none) | 2 | TODO | |
+| S08-025 | S08 section 2 bullet 6 | Send num_turns from the sidecar; extend protocol schema, both sidecars and conformance tests | 2 | TODO | |
+| S08-026 | S08 section 2 bullet 7 | Never save thinking text; save only its tokens, time and level | 2 | TODO | |
+| S08-027 | S08 section 2 bullet 8 | Keep the cut text in the event and save full text once in runs/run-id/texts/hash.txt | 2 | TODO | |
+| S08-028 | S08 section 2 bullet 8 | Long text passes the same secret removal before saving in event and text file | 2 | TODO | |
+| S08-029 | S08 section 2 bullet 9 | Heartbeat: after 15 seconds without an event show current label and elapsed time | 2 | TODO | |
+| S08-030 | S08 section 2 research events | Research events are no longer held back until the end (forwardFacetEvents) | 2 | TODO | |
 | S08-031 | S08 section 3 layout | New .forge layout: config.json, intent.yaml, spec.yaml, research.md, state.json, credentials.json, runs/run-id/ (summary.json, events.jsonl, proof.json, work/), cache/ | 31 | TODO | |
 | S08-032 | S08 section 3 bullet 1 | Move files through repositories only; read new path first then old; write only to new path | 31 | TODO | |
 | S08-033 | S08 section 3 bullet 2 | Keep judge/, acceptance/ and sessions/ where the tool gate expects them, or change gate rules in same commit with tests | 31 | TODO | |
 | S08-034 | S08 section 3 bullet 3 | config.json saves each answer once; decisions keeps only non-answer choices; old files read with both | 31 | TODO | |
 | S08-035 | S08 section 3 bullet 4 | Remove references to never-made files (traceability.json, rubrics/roundup_content.md): create rubric when criterion accepted or refuse the criterion | 31 | TODO | |
 | S08-036 | S08 section 3 bullet 5 | Keep last 10 runs; delete older work/ folders only, keep summary.json, never delete the deployed run; say what was removed | 31 | TODO | |
-| S08-037 | S08 section 3 summary.json | Each run writes summary.json with schema_version, run_id, target, complexity, framework_checks, result, minutes working and waiting, cost_usd, cost_source, tokens input/output/cached, questions, web_calls, facts_used, facts_kept, denied_calls, repairs, proof passed/failed/not_run | 31 | TODO | |
+| S08-037 | S08 section 3 summary.json | Each run writes summary.json with schema_version, run_id, target, complexity, framework_checks, result, minutes working and waiting, cost, tokens, questions, web_calls, facts, denied_calls, repairs, proof counts | 31 | TODO | |
 | S08-038 | S08 section 3 summary.json | summary.json gains calls by tool, repeats avoided, refused calls, answers by place (from S10) | 28 | TODO | |
 | S08-039 | S08 section 4 bullet 1 | Extend the existing bench, do not build a second one | 9 | TODO | |
 | S08-040 | S08 section 4 bullet 2 | Choose 10 requests: 6 from the current 20 tasks plus 4 new: news email, webhook, vague source, request its framework cannot do | 9 | TODO | |
@@ -798,13 +798,13 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S08-068 | S08 tests | Test: finished CrewAI step with 0 tokens stored as unknown, not free | 1 | DONE | internal/assets/python/tests/test_span_cost_source.py test_a_crewai_model_call_with_0_tokens_is_unknown_in_the_trace; tests/internal/services/shared/span_cost_test.go TestPriceSpanNeverMakesACallFree |
 | S08-069 | S08 tests | Test: Qwen tokens with known price give that price not Opus; unknown model gives unknown | 1 | DONE | tests/internal/services/shared TestPriceRunOfANonClaudeModelUsesItsOwnListPrice, TestProjectMonthlyCostPricesAQwenModelFromTheOpenRouterList |
 | S08-070 | S08 tests | Test: resumed run shows own cost and session total using demo a and a-lint-repair numbers | 1 | DONE | tests/internal/services/shared/run_cost_service_test.go TestPriceRunOfTheDemoResumedSessionSplitsRunAndSessionCost |
-| S08-071 | S08 tests | Test: two parallel workers produce ordered seq values and different times | 2 | DONE | tests/internal/services/shared/event_log_service_live_events_test.go TestEmitFromParallelWorkersGivesUniqueRisingSeqAndDifferentTimes; reviews/slice-02a-validation-2.md full run 145 events no gap |
-| S08-072 | S08 tests | Test: a 30-second silent call produces at least one heartbeat | 2 | DONE | tests/internal/services/shared/heartbeat/heartbeat_test.go TestThirtySilentSecondsGiveAHeartbeatWithTheLabelAndTheTime; tests/internal/cli/agentcommands/heartbeat_test.go TestPrintModePrintsAHeartbeatAfterFifteenSilentSeconds; tests/internal/cli/sharedcommands/heartbeat_command_test.go TestCommandHeartbeatPrintsAfterFifteenSilentSeconds |
+| S08-071 | S08 tests | Test: two parallel workers produce ordered seq values and different times | 2 | TODO | |
+| S08-072 | S08 tests | Test: a 30-second silent call produces at least one heartbeat | 2 | TODO | |
 | S08-073 | S08 tests | Test: an old .forge folder loads and next write uses the new layout | 31 | TODO | |
 | S08-074 | S08 tests | Test: cleanup never removes a deployed run | 31 | TODO | |
-| S08-075 | S08 tests | Test: a secret in a long text is removed in both the event and the text file | 2 | DONE | tests/internal/services/shared/eventtexts/event_texts_test.go TestASecretIsInNeitherTheEventNorTheFileAlsoAcrossTheCut; validation scratch FileStore run showed no sk-test-123 or PRIVATE-THOUGHT in event/file |
-| S08-076 | S08 done when | Forge cost for five test calls within 5 percent of OpenRouter's record | 1 | DONE | Five live page reads cost 0.003557510 USD by Forge and by the record of OpenRouter, difference 0 (progress.md, slice 1b); offline: tests/e2e TestHelperCallCostIsExactWhenTheSDKSendsTelemetry, TestHelperCallCostStaysAnEstimateWithoutTheRecordOrTheTelemetry |
-| S08-077 | S08 done when | No silence longer than 15 seconds in the demo request | 2 | DONE | tests/internal/services/shared/heartbeat/heartbeat_test.go TestTheHeartbeatComesAfterFifteenSecondsAndThenEveryFifteenSeconds; tests/internal/cli/agentcommands/heartbeat_test.go TestChatScreenPrintsAHeartbeatAfterFifteenSilentSeconds; validation real pty chat heartbeat at 15 s |
+| S08-075 | S08 tests | Test: a secret in a long text is removed in both the event and the text file | 2 | TODO | |
+| S08-076 | S08 done when | Forge cost for five test calls within 5 percent of OpenRouter's record | 1 | TODO | |
+| S08-077 | S08 done when | No silence longer than 15 seconds in the demo request | 2 | TODO | |
 | S08-078 | S08 done when | Baseline of 10 requests exists with its numbers saved in the feature folder | 9 | TODO | |
 | S09-001 | S09 step 1 | model_call event gains thinking_ms, thinking_tokens (or unknown), answer_tokens, thinking_level | 11 | TODO | |
 | S09-002 | S09 step 1 | Show thinking as a live label | 11 | TODO | |
@@ -815,7 +815,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S09-007 | S09 step 2 | Task and requirements first, data after, task repeated in one line at the end | 11 | TODO | |
 | S09-008 | S09 step 2 | Send only what the task needs | 11 | TODO | |
 | S09-009 | S09 step 3 | Model fills a facts form in one short call without thinking, each value with a quote or answer; Go calculates the number | 11 | TODO | |
-| S09-010 | S09 step 3 | Scoring table: steps, outside services, decisions, AI work, own logic, risk and unclear wishes give 0, 1 or 2 points each with the exact thresholds | 11 | TODO | |
+| S09-010 | S09 step 3 | Scoring table: steps, outside services, decisions, AI work, own logic, risk, unclear wishes give 0 to 2 points each | 11 | TODO | |
 | S09-011 | S09 step 3 | Points map to number: 0-1 is 1, 2-3 is 2, 4-6 is 3, 7-9 is 4, 10-13 is 5 | 11 | TODO | |
 | S09-012 | S09 step 3 | Unknown counts 1 point; risk of 2 points gives at least number 3 | 11 | TODO | |
 | S09-013 | S09 step 3 | Go counts own logic from block list (S02) and unclear wishes from intake (S03) | 11 | TODO | |
@@ -827,12 +827,12 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S09-019 | S09 step 3 | Only the user can change the number (for example use 4); after two failed repairs Forge may ask to raise but never raises alone; headless keeps the number | 11 | TODO | |
 | S09-020 | S09 step 3 | Add CalculateComplexity to internal/services/intake as a pure function | 11 | TODO | |
 | S09-021 | S09 step 3 | Show the number and reasons before signing (Part A what you will see) | 11 | TODO | |
-| S09-022 | S09 step 4 | Thinking level table fixed in Go by number and task: plan the design off/low/medium/high/high | 11 | TODO | |
-| S09-023 | S09 step 4 | Thinking level table: review the design off/low/low/medium/high | 11 | TODO | |
-| S09-024 | S09 step 4 | Thinking level table: write small custom function, also in repair off/low/low/medium/high | 11 | TODO | |
-| S09-025 | S09 step 4 | Thinking level table: answer a research question from one page off/off/low/low/medium | 11 | TODO | |
-| S09-026 | S09 step 4 | Thinking level table: fill form, write question, sort, summarise always off/off/off/off/off | 11 | TODO | |
-| S09-027 | S09 step 4 | Thinking level table: chat agent unless user set /effort low/low/medium/medium/medium | 11 | TODO | |
+| S09-022 | S09 step 4 | Thinking level table fixed in Go by number and task: plan the design | 11 | TODO | |
+| S09-023 | S09 step 4 | Thinking level table: review the design | 11 | TODO | |
+| S09-024 | S09 step 4 | Thinking level table: write small custom function, also in repair | 11 | TODO | |
+| S09-025 | S09 step 4 | Thinking level table: answer a research question from one page | 11 | TODO | |
+| S09-026 | S09 step 4 | Thinking level table: fill form, write question, sort, summarise always off | 11 | TODO | |
+| S09-027 | S09 step 4 | Thinking level table: chat agent unless user set /effort | 11 | TODO | |
 | S09-028 | S09 step 4 | Nothing else changes the level: no prompt, role or model | 11 | TODO | |
 | S09-029 | S09 step 4 | Number is the same for all six frameworks; framework changes only the block list | 11 | TODO | |
 | S09-030 | S09 step 4 how to send 1 | Extend sidecar message with thinking_level in agent.run.params schema and both sidecars | 11 | TODO | |
@@ -908,7 +908,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S10-017 | S10 step 3 | Same tool and input again: give saved result, say you already have this, count it | 10 | TODO | |
 | S10-018 | S10 step 3 | Same input failed before: refuse with message | 10 | TODO | |
 | S10-019 | S10 step 3 | Very similar search (same words other order): refuse and show earlier results | 10 | TODO | |
-| S10-020 | S10 step 3 | Two web actions in a row with no new useful text: stop searching; useful means page part contains question words; this only stops a search and never marks a fact as true | 10 | TODO | |
+| S10-020 | S10 step 3 | Two web actions in a row with no new useful text: stop searching; useful means page part contains question words | 10 | TODO | |
 | S10-021 | S10 step 3 | A tool refused twice is removed for this task | 10 | TODO | |
 | S10-022 | S10 step 3 | With 2 actions left add a prefer-to-answer-now note | 10 | TODO | |
 | S10-023 | S10 step 3 | Limit reached: one last turn without tools to answer or unknown; max_turns set to rounds plus 2 as safety net | 10 | TODO | |
@@ -924,8 +924,8 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S10-033 | S10 step 4 | Page text stays untrusted data and cannot change question, tools or limit | 28 | TODO | |
 | S10-034 | S10 step 5 | Answer questions one after another or at most 2 at once, sharing one list of pages read | 28 | TODO | |
 | S10-035 | S10 step 5 | Each question gets a fresh small context: question, decision it helps, page parts | 28 | TODO | |
-| S10-036 | S10 step 5 | Save each answer immediately (question_id, status answered or unknown, answer at most 40 words, paragraph, url, decides); stopping never loses finished answers | 28 | TODO | |
-| S10-037 | S10 step 5 | Show "Question 2 of 4 answered from official page, web actions 3 of 12" and a final summary of answers by place and which questions were unanswered | 28 | TODO | |
+| S10-036 | S10 step 5 | Save each answer immediately (question_id, status answered or unknown, answer at most 40 words, paragraph, url, decides) | 28 | TODO | |
+| S10-037 | S10 step 5 | Show "Question 2 of 4 answered from official page, web actions 3 of 12" and a final summary of answers by place | 28 | TODO | |
 | S10-038 | S10 step 6 | Round limits in profiles and code default: interviewer 2, tools 0 | 10 | TODO | |
 | S10-039 | S10 step 6 | Round limits: researcher per question 5 rounds, 3 web calls | 10 | TODO | |
 | S10-040 | S10 step 6 | Round limits: architect 3, reviewer 2, tools 0 | 10 | TODO | |
@@ -958,7 +958,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S11-001 | S11 step 1 | Hello answer gets optional unavailable field with code sdk_not_installed or sdk_incomplete; codes not free text | 7 | TODO | |
 | S11-002 | S11 step 1 | Update hello schema, Go client, both sidecars and conformance cases together | 7 | TODO | |
 | S11-003 | S11 step 1 | Missing unavailable field means reason unknown; older helper still works | 7 | TODO | |
-| S11-004 | S11 step 2 | SetupCheckService in internal/services/shared/setup_check_service.go returns a list and never stops at first problem; SetupCheckItem type (name openrouter_key/helper_folder/node/helper_sdk/product_runtime, status ok/missing/wrong_version/not_needed/unknown, found, needed, fix) | 7 | TODO | |
+| S11-004 | S11 step 2 | SetupCheckService in internal/services/shared/setup_check_service.go returns a list and never stops at first problem; SetupCheckItem type (name, status, found, needed, fix) | 7 | TODO | |
 | S11-005 | S11 step 2 | Item openrouter_key: saved key exists | 7 | TODO | |
 | S11-006 | S11 step 2 | Item helper_folder: SidecarEntryPathFor exists | 7 | TODO | |
 | S11-007 | S11 step 2 | Item node: node --version with GuardNodeVersion | 7 | TODO | |
@@ -1004,7 +1004,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S11-047 | S11 done when | No user sees does not support agent.run | 7 | TODO | |
 | S11-048 | S11 done when | Every missing item is shown before the first request | 7 | TODO | |
 | S11-049 | S11 done when | make verify passes | 7 | TODO | |
-| S06-106 | S06 part B facts | Approval shows the real payload; today it stores the step's inputs, which are empty when the step has none (both runtimes) | 14 | DONE | shared case approval-holds-the-payload-the-send-will-use-with-its-hash.json; TS/Python approval_payload builds asked payload including next writes and not_known_yet; validation probe |
+| S06-106 | S06 part B facts | Approval shows the real payload; today it stores the step's inputs, which are empty when the step has none (both runtimes) | 14 | TODO | |
 | S06-107 | S06 part B correction | Examples given by name are no longer created with inputs null (caseFixtureStub, mutantFixtureStub) | 15 | TODO | |
 | S06-108 | S06 part B correction | Examples given by path are now created | 15 | TODO | |
 | S06-109 | S06 part B correction | A check step that lists no bad examples no longer fails its first build | 15 | TODO | |
@@ -1019,7 +1019,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S07-102 | S07 part B step 3 | An environment cause never changes code (own test) | 30 | TODO | |
 | S07-103 | S07 part B step 3 | Environment retry-once is limited to process start, timeout and network; a missing package or version stops at once | 30 | TODO | |
 | S08-079 | S08 part A how it works 2 | When the price is unknown the cost shown to the user says unknown, not $0 | 1 | DONE | tests/internal/commands/cost_command_test.go TestUsageSummaryNeverShowsZeroForAnUnknownCost; TestStatusMarksAnEstimateAndAnUnknownCostWithoutTokens, TestBuildCommandShowsAnUnknownCost, TestNewCommandShowsAnUnknownCost, TestLogsCommandShowsAnUnknownSpanCost, TestBenchScoreCommandShowsUnknownAndLegacyCost in tests/internal/cli |
-| S08-080 | S08 part A example | The live status line shows phase, label, elapsed seconds and running total cost | 2 | DONE | tests/internal/services/shared/status_line_test.go TestStatusLineShowsPhaseLabelSecondsAndTotalCost, TestStatusLineShowsUnknownCostAsUnknown; tests/internal/cli/agentcommands/heartbeat_test.go TestChatScreenShowsTheStatusLine, TestStatusLineResetsLabelOnPhaseStartAndClearsOnPhaseFinished |
+| S08-080 | S08 part A example | The live status line shows phase, label, elapsed seconds and running total cost | 2 | TODO | |
 | S08-081 | S08 part A example | The status shows the framework line, for example crewai = crewai, ok | 5 | TODO | |
 | S08-082 | S08 part A example | Bench compare prints a before and after score table (right framework, whole workflow works, web actions average) | 9 | TODO | |
 | S08-083 | S08 part A unchanged | Logs and scores stay on the user's computer; results are shown in chat and files, no web page | 9 | TODO | |
@@ -1028,7 +1028,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S08-086 | S08 part B open question | Keep full logs of the last 10 runs (approved: yes) | 31 | TODO | |
 | S08-087 | S08 tests | An unknown model gives unknown (split from S08-069) | 1 | DONE | tests/internal/services/shared/run_cost_service_test.go TestPriceRunWithoutAPriceOrTokensIsUnknown |
 | S08-088 | S08 section 1 step 1 | Prices are refreshed weekly (split from S08-001) | 1 | DONE | tests/internal/services/shared/model_price_service_test.go TestRefreshModelPricesIfStaleFetchesOnlyAfterSevenDays; tests/internal/services/agent/agent_model_prices_test.go TestRunTurnRefreshesOldModelPricesOnTheFirstTurnOnly |
-| S08-089 | S08 section 2 | The event schema version is raised and old event fields stay (split from S08-015) | 2 | DONE | tests/internal/adapters/eventadapters/event_types_v2_test.go TestCurrentEventSchemaVersionIsTwo, TestJSONLEventSinkReplacementEventHasTheCurrentVersion; tests/internal/services/shared/event_log_service_live_events_test.go TestEmitWritesVersionTwoWithTheOldFieldsAndTheNewOnes |
+| S08-089 | S08 section 2 | The event schema version is raised and old event fields stay (split from S08-015) | 2 | TODO | |
 | S08-090 | S08 section 4 | New bench request: news email in all six frameworks | 9 | TODO | |
 | S08-091 | S08 section 4 | New bench request: one webhook | 9 | TODO | |
 | S08-092 | S08 section 4 | New bench request: one with a vague source, scored for questioning | 9 | TODO | |
@@ -1060,7 +1060,7 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S10-077 | S10 open question | 12 web actions is the normal limit (approved), tuned with the bench | 10 | TODO | |
 | S11-050 | S11 part A key table | Keys for the user's services are asked after the build and before the tests | 7 | TODO | |
 | S11-051 | S11 part A key table | Service keys are saved in the project .env; in n8n they go to its credential store | 7 | TODO | |
-| S11-052 | S11 part A key table | The OpenRouter key is saved in .forge/credentials.json and stored in n8n own credential store; asked at forge login | 7 | TODO | |
+| S11-052 | S11 part A key table | The OpenRouter key is saved in .forge/credentials.json | 7 | TODO | |
 | S11-053 | S11 part A unchanged | Forge's AI helper can still be switched to the Python version by a setting | 7 | TODO | |
 | S11-054 | S11 part A unchanged | Forge changes nothing on the user's computer without a yes | 7 | TODO | |
 | S11-055 | S11 part A example | The setup list prints each item with status, found and needed versions and a fix; it asks yes or no to install | 7 | TODO | |
@@ -1076,12 +1076,12 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S01-145 | S01 step 1 | ProductTarget.Version holds the pinned version; Hosting is this_computer, n8n_self_hosted or n8n_cloud | 4 | TODO | |
 | S01-146 | S01 step 5 CrewAI | CrewAI reports used tokens from the result (today always 0) | 20 | TODO | |
 | S01-147 | S01 step 5 Python | main.py gets a test mode next to --check and --run-once | 17 | TODO | |
-| S01-148 | S01 step 5 right Python | Generated requirements.txt uses == pins, not >= | 6 | DONE | tests/internal/services/build/framework_versions_test.go TestGeneratedRequirementsPinEveryPackageWithDoubleEquals |
-| S01-149 | S01 step 5 right Python | PYTHONPATH and VIRTUAL_ENV from the user's shell are not passed on | 6 | DONE | tests/internal/services/build/compile_service_python_environment_test.go TestCompilePythonLoadCheckGetsNeitherPythonPathNorVirtualEnv; deploy_service_python_environment_test.go TestPythonRunGetsNeitherPythonPathNorVirtualEnv |
-| S01-150 | S01 step 5 right Python | Without uv, Forge says exactly what to install | 6 | DONE | tests/internal/services/build/pythonenv/python_finder_test.go TestFindPythonForWithOnlyPython315AndNoUvIsRuntimeMissing; product_environment_test.go TestPrepareProductEnvironmentWithoutAFittingPythonReturnsTheFindersError |
-| S01-151 | S01 step 5 right Python | ADR for installing packages is written | 6 | DONE | docs/decisions/0010-install-packages-in-the-project.md exists; tests/internal/docs docs test |
-| S01-152 | S01 step 5 right Python | The system Python is not changed | 6 | DONE | tests/internal/services/build/pythonenv/product_environment_test.go TestPrepareProductEnvironmentAfterAYesCreatesTheEnvironmentAndInstallsPins; validation live uv installs only inside scratch product folder |
-| S01-153 | S01 step 5 right Python | .venv stays out of git and out of the file check of the export | 6 | DONE | tests/internal/services/build/python_export_environment_test.go TestPythonExportWritesAGitignoreForTheEnvironment, TestPythonExportRebuildKeepsTheEnvironment |
+| S01-148 | S01 step 5 right Python | Generated requirements.txt uses == pins, not >= | 6 | TODO | |
+| S01-149 | S01 step 5 right Python | PYTHONPATH and VIRTUAL_ENV from the user's shell are not passed on | 6 | TODO | |
+| S01-150 | S01 step 5 right Python | Without uv, Forge says exactly what to install | 6 | TODO | |
+| S01-151 | S01 step 5 right Python | ADR for installing packages is written | 6 | TODO | |
+| S01-152 | S01 step 5 right Python | The system Python is not changed | 6 | TODO | |
+| S01-153 | S01 step 5 right Python | .venv stays out of git and out of the file check of the export | 6 | TODO | |
 | S02-108 | S02 step 2 | block.json is the only block file the model sees | 16 | TODO | |
 | S02-109 | S02 risk | No block is accepted without a cases.json with shared cases | 16 | TODO | |
 | S02-110 | S02 step 1 | A setting value starting with = is refused | 16 | TODO | |
@@ -1125,11 +1125,8 @@ Count: `docs/features/012-harness-quality/ledger_count.sh`
 | S05-139 | S05 step 4 | A block on the approval rule can never be overridden | 26 | TODO | |
 | S05-140 | S05 step 4 | An override needs a typed reason saved as a gate record | 26 | TODO | |
 | S05-141 | S05 step 5 | Patch operations set, remove, add_node, remove_node, add_edge and remove_edge each work and are tested | 25 | TODO | |
-| S05-142 | S05 step 3 | Compile calls CheckSpec first | 8 | DONE | tests/internal/services/build TestCheckSpecAcceptsExactlyTheSpecsEveryTargetCompiles, TestBuildRefusalAfterAPassedCheckSaysItIsAForgeBug |
+| S05-142 | S05 step 3 | Compile calls CheckSpec first | 8 | TODO | |
 | S05-143 | S05 step 2 | Old specs with only when and no policy give an error at L1 | 25 | TODO | |
 | S05-144 | S05 step 2 | Old specs with only when and no policy give a warning at L2 | 25 | TODO | |
 | S05-145 | S05 step 6 | If spec.yaml was edited by hand, the next stage shows the difference | 26 | TODO | |
 | S05-146 | S05 step 6 | If spec.yaml was edited by hand, the next stage asks once | 26 | TODO | |
-| S03-079 | S03 step 3 | Check framework fit against the S02 block catalogue during intake, before research is paid for | 24 | TODO | |
-| S07-104 | S07 part A what does not change | Not every model will work; S08 measures which do, S09 covers thinking and S10 covers tools | 30 | TODO | |
-| S10-078 | S10 step 6 | Rounds without tools are for a wrong answer format | 10 | TODO | |
