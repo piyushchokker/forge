@@ -57,6 +57,10 @@ const (
 	untriedFaultsAndKillNote              = "the faults 429 (too many requests), timeout and kill were not tried, because the time window has only one run and that run had no safe call left for the kill; use a longer window to try them"
 )
 
+const (
+	simulationProgressLabel = "simulation"
+)
+
 type simulationService struct {
 	phaseService           types.PhaseService
 	specService            types.SpecService
@@ -65,6 +69,8 @@ type simulationService struct {
 	nodeRunner             types.NodeRunner
 	secretEnvFileService   types.SecretEnvFileService
 	frameworkChangeService types.FrameworkChangeService
+	eventSink              types.EventSink
+	eventRunID             func() string
 	settings               types.SimulationSettings
 	logger                 *slog.Logger
 	currentTime            func() time.Time
@@ -80,6 +86,8 @@ func NewSimulationService(dependencies types.SimulationDependencies, settings ty
 		nodeRunner:             dependencies.NodeRunner,
 		secretEnvFileService:   dependencies.SecretEnvFileService,
 		frameworkChangeService: dependencies.FrameworkChangeService,
+		eventSink:              dependencies.EventSink,
+		eventRunID:             dependencies.EventRunID,
 		settings:               settings,
 		logger:                 logger,
 		currentTime:            currentTime,
@@ -167,10 +175,12 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 	}
 	// 6. Run the harness once, with the secrets the user filled in .env, and hide those values in what it printed.
 	//    Only a cancel by the caller stops here; other problems are judged below.
+	service.emitSimulationProgress(0, 1)
 	harness, err := service.runHarnessWithSecrets(ctx, request, runID, window.Start, faultPlanPath)
 	if err != nil {
 		return nil, err
 	}
+	service.emitSimulationProgress(1, 1)
 	harnessResult, runError := harness.result, harness.runError
 	// 7. Judge what the harness did and wrote: layer status, assertions and timeline.
 	run := service.newSimulationRun(request, runID, window, faultPlanPath)
@@ -185,6 +195,15 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 		return nil, err
 	}
 	return run, nil
+}
+
+// emitSimulationProgress reports how much of the one harness run is done.
+func (service *simulationService) emitSimulationProgress(done int, total int) {
+	runID := ""
+	if service.eventRunID != nil {
+		runID = service.eventRunID()
+	}
+	shared.EmitProgress(service.eventSink, runID, simulationProgressLabel, done, total)
 }
 
 // guardSimulationInput checks the request and the settings.
