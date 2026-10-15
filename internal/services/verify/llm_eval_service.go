@@ -674,8 +674,7 @@ func (service *llmEvalService) judgeSample(ctx context.Context, run *llmEvalRun,
 		sample.InfraReason = "could not encode the judge materials: " + err.Error()
 		return sample, nil //nolint:nilerr // an encoding failure is recorded on the sample as an infra reason
 	}
-	request := types.JudgeRequest{RubricText: run.rubricText, MaterialsJSON: materialsJSON, OutputSchemaJSON: json.RawMessage(assets.EvalVerdictSchemaJSON),
-		Role: types.ModelRoleLLMEval}
+	request := types.JudgeRequest{RubricText: run.rubricText, MaterialsJSON: materialsJSON, OutputSchemaJSON: json.RawMessage(assets.EvalVerdictSchemaJSON)}
 	infraReason := ""
 	for attempt := 1; attempt <= MaxInfraAttempts; attempt++ {
 		request.RunID = evalJudgeRunID(nodeID, evalCase.ID, sample.Index, attempt)

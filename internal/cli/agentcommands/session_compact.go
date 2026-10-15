@@ -13,7 +13,7 @@ import (
 
 // handleCompactionFinished reports what /compact changed.
 func (model *SessionModel) handleCompactionFinished(message types.CompactionFinishedMessage) tea.Cmd {
-	model.endWork()
+	model.Busy = false
 	if model.CancelTurn != nil {
 		model.CancelTurn()
 		model.CancelTurn = nil

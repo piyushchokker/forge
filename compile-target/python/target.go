@@ -80,7 +80,6 @@ type pythonWorkflowDocument struct {
 	Edges         json.RawMessage   `json:"edges"`
 	Schemas       json.RawMessage   `json:"schemas"`
 	NotifyTarget  string            `json:"notify_target"`
-	Secrets       json.RawMessage   `json:"secrets"`
 	Nodes         []json.RawMessage `json:"nodes"` // in run order
 }
 
@@ -94,11 +93,6 @@ func NewTarget(framework string, projectFiles fs.FS, bodyStubTemplate string, ha
 	if err != nil {
 		return nil, err
 	}
-	staticFiles = append(staticFiles, types.RenderedFile{
-		Path:    "tests/nodes/support/value_rules.json",
-		Content: assets.ValueRulesJSON,
-		Source:  assets.ValueRulesAssetPath,
-	})
 	stubTemplate, err := template.New(pythonBodyStubTemplateName).Delims(compiletarget.TemplateLeftDelimiter, compiletarget.TemplateRightDelimiter).
 		Option(compiletarget.TemplateMissingKeyOption).Parse(bodyStubTemplate)
 	if err != nil {
@@ -198,7 +192,6 @@ func (target *pythonFamilyTarget) renderWorkflowFile(projectData types.ProjectTe
 		Edges:         json.RawMessage(projectData.EdgesJSON),
 		Schemas:       json.RawMessage(projectData.SchemasJSON),
 		NotifyTarget:  pythonNotifyTarget(projectData.NotifyTargetJSON),
-		Secrets:       json.RawMessage(projectData.SecretsJSON),
 		Nodes:         []json.RawMessage{},
 	}
 	for _, node := range projectData.Nodes {

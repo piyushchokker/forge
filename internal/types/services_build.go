@@ -131,8 +131,7 @@ type BuildDependencies struct {
 	TestGenerationService TestGenerationService
 	L1RunnerService       L1RunnerService
 	CoreAdapter           CoreAdapter
-	EventSink             EventSink     // the S07 EventLogService; it adds each run's cost to the project
-	EventRunID            func() string // run id of progress events; nil skips them
+	EventSink             EventSink // the S07 EventLogService; it adds each run's cost to the project
 	ProjectFileStore      FileStore
 	DeploymentRepository  DeploymentRepository // S51; a canary or live deployment is never rebuilt in place
 	// ProductEnvironmentService installs the product's Python packages when a yes is recorded; nil skips the step.

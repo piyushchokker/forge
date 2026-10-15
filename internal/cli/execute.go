@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"harness_cli/internal/app"
@@ -70,28 +69,13 @@ func RunAndClose(ctx context.Context, application *app.App, arguments []string, 
 	return sharederrors.ExitCodeSuccess
 }
 
-// executeRootCommand builds the root command, wires the streams and runs it with the given context. A phase that the
-// command leaves open, for example after Ctrl-C, gets its end in the event log here, for every command.
+// executeRootCommand builds the root command, wires the streams and runs it with the given context.
 func executeRootCommand(ctx context.Context, application *app.App, arguments []string, standardOutput io.Writer, errorOutput io.Writer) error {
-	heartbeatContext, stopHeartbeat := startInternalCommandHeartbeat(ctx, application, arguments, errorOutput)
-	rootCommand := NewRootCommand(application) //nolint:contextcheck // Cobra passes ExecuteContext's context to RunE.
+	rootCommand := NewRootCommand(application)
 	rootCommand.SetArgs(arguments)
 	rootCommand.SetOut(standardOutput)
 	rootCommand.SetErr(errorOutput)
-	err := rootCommand.ExecuteContext(heartbeatContext)
-	stopHeartbeat()
-	application.PhaseRuns.EndRun(ctx, err)
-	return err
-}
-
-// startInternalCommandHeartbeat shows a heartbeat on stderr for a long internal command. The agent session, login
-// and help show their own or wait for the user; a command that prints only JSON or files never gets a heartbeat
-// line on stdout.
-func startInternalCommandHeartbeat(ctx context.Context, application *app.App, arguments []string, errorOutput io.Writer) (context.Context, func()) {
-	if len(arguments) == 0 || strings.HasPrefix(arguments[0], "-") || arguments[0] == "login" {
-		return ctx, func() {}
-	}
-	return sharedcommands.StartCommandHeartbeat(ctx, application.CurrentTime, application.EventObserver, errorOutput)
+	return rootCommand.ExecuteContext(ctx)
 }
 
 // newApplicationFor builds the App. The interactive agent screen sends logs to a file instead of stderr, because a

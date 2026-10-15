@@ -3,7 +3,6 @@ package shared
 import (
 	"log/slog"
 
-	"harness_cli/internal/adapters/prompteradapters"
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/types"
 )
@@ -26,7 +25,8 @@ func NewConfigPrompter(inner types.Prompter, config types.ProjectConfigService, 
 
 // AsksPerson says what the wrapped prompter says; one that does not say it has no person.
 func (prompter ConfigPrompter) AsksPerson() bool {
-	return prompteradapters.AsksPerson(prompter.inner)
+	personPrompter, saysWhoAnswers := prompter.inner.(types.PersonPrompter)
+	return saysWhoAnswers && personPrompter.AsksPerson()
 }
 
 // Ask records the question and answer in the config's decisions and returns the answer unchanged.

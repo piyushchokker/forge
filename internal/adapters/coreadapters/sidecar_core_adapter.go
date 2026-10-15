@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -117,7 +118,6 @@ type agentRunWireResult struct {
 	StructuredOutputJSON json.RawMessage `json:"structured_output_json,omitempty"`
 	Usage                types.Usage     `json:"usage"`
 	StopReason           string          `json:"stop_reason"`
-	NumTurns             int             `json:"num_turns"`
 }
 
 // errorWithData is the method S09's remote errors have, which returns the response's error.data.
@@ -296,10 +296,23 @@ func (adapter *sidecarCoreAdapter) ensureClient(ctx context.Context) (types.Clie
 		return nil, err
 	}
 	if err := guardRequiredCapabilities(adapter.starter.Language(), client.Capabilities()); err != nil {
+		logCapabilityRefusal(adapter.starter, err)
 		return nil, closeRefusedClient(ctx, client, err)
 	}
 	adapter.client = client
 	return client, nil
+}
+
+// logCapabilityRefusal writes the technical method name to the log while the user sees only the setup fix.
+func logCapabilityRefusal(starter types.SidecarStarter, err error) {
+	loggerHolder, hasLogger := starter.(interface{ Logger() *slog.Logger })
+	if !hasLogger || loggerHolder.Logger() == nil {
+		return
+	}
+	var capabilityError *sharederrors.ErrCapabilityNotSupported
+	if errors.As(err, &capabilityError) {
+		loggerHolder.Logger().Warn("the sidecar does not offer a required method", "language", capabilityError.Language, "capability", capabilityError.Capability)
+	}
 }
 
 // closeRefusedClient closes a host that was refused, and returns the refusal (joined with a close failure, if any).
@@ -436,7 +449,6 @@ func toAgentRunResult(wireResult agentRunWireResult, requestModel string) types.
 		StructuredOutputJSON: presentJSONOrNil(wireResult.StructuredOutputJSON),
 		Usage:                eventadapters.UsageWithModel(usageWithForgeModel(wireResult.Usage, requestModel), requestModel),
 		StopReason:           wireResult.StopReason,
-		NumTurns:             wireResult.NumTurns,
 	}
 }
 
