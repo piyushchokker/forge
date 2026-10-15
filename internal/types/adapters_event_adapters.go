@@ -202,7 +202,7 @@ type ProgressData struct {
 // ModelCallData is the payload of a model_call event: one call of a judge or a helper model.
 type ModelCallData struct {
 	Role           string   `json:"role"`     // what the call was for, such as "quote_verifier"
-	Provider       string   `json:"provider"` // codex, core, openrouter, scripted or unavailable (see eventadapters.ModelProvider…)
+	Provider       string   `json:"provider"` // codex, core or scripted
 	Model          string   `json:"model"`
 	InputTokens    int      `json:"input_tokens"`
 	OutputTokens   int      `json:"output_tokens"`

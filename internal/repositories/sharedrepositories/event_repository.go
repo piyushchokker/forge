@@ -77,23 +77,21 @@ func (repository *eventRepository) ListEvents() ([]types.Event, error) {
 	return events, nil
 }
 
-// ListReadableEvents reads the whole log like ListEvents, leaves out every line that is not an event and counts them.
-func (repository *eventRepository) ListReadableEvents() ([]types.Event, int, error) {
+// ListReadableEvents reads the whole log like ListEvents and leaves out every line that is not an event.
+func (repository *eventRepository) ListReadableEvents() ([]types.Event, error) {
 	lines, err := repository.readLines()
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	events := []types.Event{}
-	skippedLines := 0
 	for lineIndex, line := range lines {
 		event, err := decodeEventLine(lineIndex+1, line)
 		if err != nil {
-			skippedLines++ // half a line of a process that was stopped
-			continue
+			continue // half a line of a process that was stopped
 		}
 		events = append(events, event)
 	}
-	return events, skippedLines, nil
+	return events, nil
 }
 
 // readLines returns the lines of the log, or none when there is no log yet.
@@ -129,7 +127,7 @@ func (repository *eventRepository) FindLastSequence() (int64, error) {
 
 	// The last line has no number: an older Forge wrote it, or a process was stopped while it wrote it. So look through
 	// the whole log once.
-	events, _, err := repository.ListReadableEvents()
+	events, err := repository.ListReadableEvents()
 	if err != nil {
 		return 0, err
 	}

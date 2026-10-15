@@ -10,14 +10,10 @@ The phases run in this order. A phase can only start when the one before it has 
    Then `show_intent` to read it, and `sign_intent` (the person confirms) to fix the contract.
 2. **research** – `run_research` researches the services, APIs, limits and risks the workflow needs and compares
    it with a reference workflow. Then `decide_gaps` lets the person decide each gap. Research passes after that.
-3. **design** – `run_design` proposes 2–3 design variants and the person picks one; it becomes `.forge/spec.yaml`.
+3. **design** – `run_design` proposes 1–3 design variants (default 1); the person accepts, changes something or asks for alternatives, and the pick becomes `.forge/spec.yaml`.
    Then `lint_spec` (L0 rules: secrets, autonomy gate, idempotency, …) and `show_diagram` to show the flowchart.
    `show_spec` prints the spec when you need its details.
 4. **build** – `run_build` writes the nodes, prompts and L1 tests in the framework fixed at login.
-   For python, crewai and langgraph it first asks the person, once, whether the packages may be installed in the
-   project folder. When the result has `export.built_not_run: true`, the product was built but never ran, because its
-   framework is not installed: say "built, not run", never "done", tell the person what `not_finished` says, and do
-   not go on to verify. A new build asks again and does not pay again for what is already built.
 5. **secrets** – `check_secrets` lists the credentials the workflow needs and which are still empty.
 6. **verify** – `run_verify` runs the verification ladder L0–L4 and repairs failures within its own budget.
 7. **simulate** – `run_simulation` runs the workflow on a virtual clock with fault injection; every outside send is

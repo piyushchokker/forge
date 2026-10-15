@@ -9,15 +9,9 @@ import (
 type observedEventLogService struct {
 	types.EventLogService
 	redactor types.EventRedactor
-	// listenerMutex guards listeners (ADR 0009 amends ADR 0005 for this one mutex).
+	// listenerMutex guards listener (ADR 0009 amends ADR 0005 for this one mutex).
 	listenerMutex sync.Mutex
-	listeners     []eventListener
-	nextListener  int
-}
-
-type eventListener struct {
-	id int
-	fn func(event types.Event)
+	listener      func(event types.Event)
 }
 
 // NewObservedEventLogService wraps an event log so a listener can watch it. The listener sees the event's data
@@ -26,47 +20,22 @@ func NewObservedEventLogService(inner types.EventLogService, redactor types.Even
 	return &observedEventLogService{EventLogService: inner, redactor: redactor}
 }
 
-// SetListener replaces every listener with one listener (nil clears them).
+// SetListener replaces the listener.
 func (service *observedEventLogService) SetListener(listener func(event types.Event)) {
 	service.listenerMutex.Lock()
 	defer service.listenerMutex.Unlock()
-	if listener == nil {
-		service.listeners = nil
-		return
-	}
-	service.nextListener++
-	service.listeners = []eventListener{{id: service.nextListener, fn: listener}}
+	service.listener = listener
 }
 
-// AddListener adds one listener and returns a function that removes that listener again.
-func (service *observedEventLogService) AddListener(listener func(event types.Event)) func() {
-	service.listenerMutex.Lock()
-	service.nextListener++
-	id := service.nextListener
-	service.listeners = append(service.listeners, eventListener{id: id, fn: listener})
-	service.listenerMutex.Unlock()
-	return func() {
-		service.listenerMutex.Lock()
-		defer service.listenerMutex.Unlock()
-		for index, entry := range service.listeners {
-			if entry.id == id {
-				service.listeners = append(service.listeners[:index], service.listeners[index+1:]...)
-				return
-			}
-		}
-	}
-}
-
-// Emit writes the event to the log first, then tells every listener. A listener sees the event even when the
+// Emit writes the event to the log first, then tells the listener. The listener sees the event even when the
 // write failed, because the screen should show what happened either way.
 func (service *observedEventLogService) Emit(event types.Event) error {
 	err := service.EventLogService.Emit(event)
 	service.listenerMutex.Lock()
-	listeners := append([]eventListener{}, service.listeners...)
+	listener := service.listener
 	service.listenerMutex.Unlock()
-	redacted := service.redactedForListener(event)
-	for _, listener := range listeners {
-		listener.fn(redacted)
+	if listener != nil {
+		listener(service.redactedForListener(event))
 	}
 	return err
 }

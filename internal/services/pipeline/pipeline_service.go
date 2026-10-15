@@ -18,10 +18,8 @@ import (
 	"harness_cli/internal/models/researchmodels"
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/requests"
-	"harness_cli/internal/services/build"
 	"harness_cli/internal/services/deploy"
 	"harness_cli/internal/services/intake"
-	"harness_cli/internal/services/research"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/services/simulate"
 	"harness_cli/internal/types"
@@ -29,7 +27,7 @@ import (
 
 // Fixed settings of the pipeline (spec S69 §4.2, D12).
 const (
-	pipelineDesignVariantCount   = 3
+	pipelineDesignVariantCount   = 1
 	pipelineDefaultProjectName   = "workflow"
 	maxPipelineProjectNameLength = 60
 	pipelineFinishedHint         = "forge deploy --target local-cron"
@@ -331,7 +329,7 @@ func (service *pipelineService) runStep(ctx context.Context, run *pipelineRun, p
 	case sharedmodels.PhaseDesign:
 		return service.runDesignStep(ctx, run)
 	case sharedmodels.PhaseBuild:
-		return service.runBuildStep(ctx, run)
+		return service.runBuildStep(ctx)
 	case sharedmodels.PhaseVerify:
 		if err := service.waitForFilledSecrets(run, phase); err != nil {
 			return err
@@ -423,26 +421,18 @@ func pipelineSignQuestion(intent *intakemodels.IntentContract) sharedmodels.Ques
 // runResearchStep runs the research phase: facets, quote checks, gap analysis and the gap decisions (R10).
 // forge research first forgets the old facets and re-analyses the gaps (R11).
 func (service *pipelineService) runResearchStep(ctx context.Context, run *pipelineRun) error {
-	// 1. Compare the framework again (config.json may have changed during the run), then make sure it has a Python to
-	//    run on, before anything is spent, forgotten or marked stale.
-	if err := intake.CheckFramework(ctx, service.dependencies.FrameworkChangeService, nil); err != nil {
-		return err
-	}
-	if err := research.GuardResearchCanStart(ctx, service.dependencies.ProductPythonGuard, service.dependencies.IntentService, run.prompter); err != nil {
-		return err
-	}
-	// 2. Start (or resume) research. Restarting a passed research marks the later phases stale.
+	// 1. Start (or resume) research. Restarting a passed research marks the later phases stale.
 	if err := service.dependencies.PhaseService.StartPhase(sharedmodels.PhaseResearch); err != nil {
 		return err
 	}
-	// 3. forge research starts from scratch.
+	// 2. forge research starts from scratch.
 	startFromScratch := run.request.Mode == pipelinemodels.PipelineModeResearch
 	if startFromScratch {
 		if err := service.dependencies.ResearchFacetService.ResetFacets(); err != nil {
 			return err
 		}
 	}
-	// 4. Run the research facets on the intent.
+	// 3. Run the research facets on the intent.
 	intent, err := service.dependencies.IntentService.GetIntent()
 	if err != nil {
 		return err
@@ -450,11 +440,11 @@ func (service *pipelineService) runResearchStep(ctx context.Context, run *pipeli
 	if _, err := service.dependencies.ResearchFacetService.RunFacets(ctx, intent); err != nil {
 		return err
 	}
-	// 5. Check the quote of every claim not verified yet, also those a crash left behind (D11).
+	// 4. Check the quote of every claim not verified yet, also those a crash left behind (D11).
 	if err := service.verifyUnverifiedClaims(ctx); err != nil {
 		return err
 	}
-	// 6. Compare with the reference workflow, then let the user decide the gaps.
+	// 5. Compare with the reference workflow, then let the user decide the gaps.
 	if _, err := service.dependencies.GapService.LoadOrAnalyzeGaps(ctx, startFromScratch); err != nil {
 		return err
 	}
@@ -494,30 +484,15 @@ func (service *pipelineService) decideGapsUnlessResearchPassed(run *pipelineRun)
 	return service.dependencies.GapService.DecideGaps(run.prompter)
 }
 
-// runDesignStep proposes three variants and lets the user pick one through the prompter.
+// runDesignStep proposes one variant and lets the user accept, change or ask for alternatives through the prompter.
 func (service *pipelineService) runDesignStep(ctx context.Context, run *pipelineRun) error {
 	_, err := service.dependencies.DesignService.RunDesign(ctx, pipelineDesignVariantCount, run.prompter)
 	return err
 }
 
-// runBuildStep builds the workflow from the picked spec. It first asks, once per project, whether the packages of a
-// Python product may be installed; after a no the build stops with "built, not run". The framework is
-// compared again first, so a config.json edited during the run never installs packages for the wrong framework.
-func (service *pipelineService) runBuildStep(ctx context.Context, run *pipelineRun) error {
-	if err := intake.CheckFramework(ctx, service.dependencies.FrameworkChangeService, nil); err != nil {
-		return err
-	}
-	state, err := service.dependencies.PhaseService.CurrentState()
-	if err != nil {
-		return err
-	}
-	if err := shared.GuardPhaseCanStart(state, sharedmodels.PhaseBuild); err != nil {
-		return err
-	}
-	if err := build.AskBeforeBuild(ctx, service.dependencies.ProductEnvironmentService, service.dependencies.IntentService, run.prompter); err != nil {
-		return err
-	}
-	_, err = service.dependencies.BuildService.Build(ctx)
+// runBuildStep builds the workflow from the picked spec.
+func (service *pipelineService) runBuildStep(ctx context.Context) error {
+	_, err := service.dependencies.BuildService.Build(ctx)
 	return err
 }
 

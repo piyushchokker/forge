@@ -329,10 +329,8 @@ func TestRestoreDeploysTheFrameworkThatRanBefore(t *testing.T) {
 			fixture.processRunner.paths["python3"] = deployTestPythonPath
 			fixture.intentService.intent.Target = &sharedmodels.ProductTarget{Framework: "crewai", Hosting: sharedmodels.HostingThisComputer}
 
-			restored, err := fixture.build().RestoreDeployment(context.Background(),
-				types.RestoreDeploymentRequest{Target: deploymodels.DeployTargetLocalCron, Framework: testCase.framework, PythonPath: deployTestPythonPath})
+			deployment, err := fixture.build().RestoreDeployment(context.Background(), deploymodels.DeployTargetLocalCron, testCase.framework)
 
-			deployment := restored.Deployment
 			if err != nil || deployment.Framework != testCase.wantSaved || fixture.savedDeployment(t).Framework != testCase.wantSaved {
 				t.Errorf("deployment = %+v, err = %v; want framework %q", deployment, err, testCase.wantSaved)
 			}

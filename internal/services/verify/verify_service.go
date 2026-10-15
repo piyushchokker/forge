@@ -36,7 +36,6 @@ const (
 	verifyBuildCostUnavailable    = "build cost unavailable: "
 	verifyAssertionAgentEvalInfra = "agent_eval_infra"
 	verifyAssertionAgentEvalCases = "agent_eval_cases"
-	verifyProgressLabel           = "verify layers"
 	verifyJudgeFellBackMetric     = "judge_fell_back"
 	verifyJudgeFellBackValue      = "true"
 )
@@ -202,32 +201,8 @@ func (service *verifyService) finishVerifyLayer(run *verifyRun, layerName string
 		layer.Notes = append(layer.Notes, fmt.Sprintf("%s%s is %s", VerifyNoteNotRun, layerName, shared.EffectiveLayerStatus(layer)))
 		run.stopped = true
 	}
-	_, alreadyFinished := run.layers[layerName]
 	run.layers[layerName] = layer
-	if !alreadyFinished {
-		service.emitVerifyProgress(run, len(run.layers))
-	}
 	service.logger.Info("verify layer done", "layer", layerName, "status", string(layer.Status))
-}
-
-// emitVerifyProgress reports how many layers of the ladder are done, out of the layers this run covers.
-func (service *verifyService) emitVerifyProgress(run *verifyRun, done int) {
-	if service.dependencies.EventRunID == nil {
-		return
-	}
-	shared.EmitProgress(service.dependencies.EventSink, service.dependencies.EventRunID(), verifyProgressLabel, done, verifyProgressTotal(run))
-}
-
-// verifyProgressTotal is how many layers the run's top layer covers.
-func verifyProgressTotal(run *verifyRun) int {
-	total := verifyLayerIndex(run.topLayer) + 1
-	if total < 1 {
-		total = 1
-	}
-	if total > len(verifyLadderOrder) {
-		total = len(verifyLadderOrder)
-	}
-	return total
 }
 
 // layerFromServiceError turns a layer service error into the layer result (R16). A cancellation comes back as
@@ -299,7 +274,6 @@ func (service *verifyService) decideVerifyFastPath(run *verifyRun) {
 	fastPathNote := VerifyNoteFastPath + strings.Join(decision.Reasons, "; ")
 	for _, layerName := range []string{verifymodels.LayerL1, verifymodels.LayerL2, verifymodels.LayerL3, verifymodels.LayerL4} {
 		run.layers[layerName] = verifymodels.LayerResult{Status: sharedmodels.CheckStatusSkipped, Notes: []string{fastPathNote}}
-		service.emitVerifyProgress(run, len(run.layers))
 	}
 	run.runNotes = append(run.runNotes, fastPathNote)
 	run.fastPath = true
@@ -548,8 +522,6 @@ func (service *verifyService) loadAgentEvalCases(node designmodels.SpecNode) ([]
 
 // recordedAgentEvalRunIDs returns every run id in the event log. The log is listed once per verify run, by the
 // first agent node that needs it, and kept on the run; a failed listing is tried again by the next agent node.
-// This is strict, like the trajectory check that reads the same log later: that check would stop at a line that cannot
-// be read, so stop before the missing evals are paid for.
 func (service *verifyService) recordedAgentEvalRunIDs(run *verifyRun) (map[string]bool, error) {
 	if run.recordedRunIDs != nil {
 		return run.recordedRunIDs, nil

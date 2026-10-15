@@ -31,16 +31,10 @@ const (
 	pythonBodyStubTemplateName = "python/node_body_stub.py.tmpl"
 	pythonWorkflowSource       = "generated:" + WorkflowFile
 	pythonConnectorsSource     = "generated:" + pythonConnectorsExample
-	pythonRequirementsSource   = "generated:" + compiletarget.PythonRequirementsFile
-	pythonGitignoreFile        = ".gitignore"
-	pythonGitignoreSource      = "generated:" + pythonGitignoreFile
-	// pythonGitignoreContent keeps the product's own environment, CrewAI's storage and Python's cache out of git.
-	pythonGitignoreContent = compiletarget.PythonEnvironmentFolder + "/\n" + compiletarget.CrewAIStorageFolder + "/\n__pycache__/\n"
 )
 
-// Folders and files of the embedded python project that are never copied: test and cache leftovers, and a
-// requirements.txt, which is always generated from the pinned versions.
-var pythonSkippedNames = []string{"__pycache__", ".pytest_cache", compiletarget.PythonRequirementsFile}
+// Folders and files of the embedded python project that are never copied: test and cache leftovers.
+var pythonSkippedNames = []string{"__pycache__", ".pytest_cache"}
 
 // pythonReturnContracts says, per body kind, what the Python body must return. The stub and the port prompt show it.
 var pythonReturnContracts = map[string]string{
@@ -80,7 +74,6 @@ type pythonWorkflowDocument struct {
 	Edges         json.RawMessage   `json:"edges"`
 	Schemas       json.RawMessage   `json:"schemas"`
 	NotifyTarget  string            `json:"notify_target"`
-	Secrets       json.RawMessage   `json:"secrets"`
 	Nodes         []json.RawMessage `json:"nodes"` // in run order
 }
 
@@ -94,6 +87,11 @@ func NewTarget(framework string, projectFiles fs.FS, bodyStubTemplate string, ha
 	if err != nil {
 		return nil, err
 	}
+	staticFiles = append(staticFiles, types.RenderedFile{
+		Path:    "tests/nodes/support/value_rules.json",
+		Content: assets.ValueRulesJSON,
+		Source:  assets.ValueRulesAssetPath,
+	})
 	stubTemplate, err := template.New(pythonBodyStubTemplateName).Delims(compiletarget.TemplateLeftDelimiter, compiletarget.TemplateRightDelimiter).
 		Option(compiletarget.TemplateMissingKeyOption).Parse(bodyStubTemplate)
 	if err != nil {
@@ -133,9 +131,8 @@ func (target *pythonFamilyTarget) Compile(spec *designmodels.WorkflowSpec, inten
 	if err != nil {
 		return buildmodels.CompileResult{}, err
 	}
-	// 4. Render forge_workflow.json, the connectors example, requirements.txt, .gitignore, the prompt and body
-	//    stubs, then the static files.
-	renderedFiles, err := target.renderEveryFile(spec, intent, projectData, nodeDataByID)
+	// 4. Render forge_workflow.json, the connectors example, the prompt and body stubs, then the static files.
+	renderedFiles, err := target.renderEveryFile(spec, projectData, nodeDataByID)
 	if err != nil {
 		return buildmodels.CompileResult{}, err
 	}
@@ -155,20 +152,14 @@ func (target *pythonFamilyTarget) Compile(spec *designmodels.WorkflowSpec, inten
 }
 
 // renderEveryFile renders the generated files first, then appends the static project files.
-func (target *pythonFamilyTarget) renderEveryFile(spec *designmodels.WorkflowSpec, intent *intakemodels.IntentContract, projectData types.ProjectTemplateData, nodeDataByID map[string]types.NodeTemplateData) ([]types.RenderedFile, error) {
+func (target *pythonFamilyTarget) renderEveryFile(spec *designmodels.WorkflowSpec, projectData types.ProjectTemplateData, nodeDataByID map[string]types.NodeTemplateData) ([]types.RenderedFile, error) {
 	workflowFile, err := target.renderWorkflowFile(projectData)
-	if err != nil {
-		return nil, err
-	}
-	pinnedPackages, err := compiletarget.PinnedPythonPackages(target.framework, definitions.UsesConnectors(spec, intent))
 	if err != nil {
 		return nil, err
 	}
 	renderedFiles := []types.RenderedFile{
 		workflowFile,
 		{Path: pythonConnectorsExample, Content: []byte(projectData.ConnectorsExampleJSON + "\n"), Source: pythonConnectorsSource},
-		{Path: compiletarget.PythonRequirementsFile, Content: []byte(strings.Join(pinnedPackages, "\n") + "\n"), Source: pythonRequirementsSource},
-		{Path: pythonGitignoreFile, Content: []byte(pythonGitignoreContent), Source: pythonGitignoreSource},
 	}
 	for _, node := range spec.Nodes {
 		nodeFiles, err := target.renderNodeFiles(nodeDataByID[node.ID])
@@ -193,7 +184,6 @@ func (target *pythonFamilyTarget) renderWorkflowFile(projectData types.ProjectTe
 		Edges:         json.RawMessage(projectData.EdgesJSON),
 		Schemas:       json.RawMessage(projectData.SchemasJSON),
 		NotifyTarget:  pythonNotifyTarget(projectData.NotifyTargetJSON),
-		Secrets:       json.RawMessage(projectData.SecretsJSON),
 		Nodes:         []json.RawMessage{},
 	}
 	for _, node := range projectData.Nodes {
