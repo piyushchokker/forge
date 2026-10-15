@@ -22,6 +22,8 @@ import (
 	"harness_cli/compile-target/typescript"
 	"harness_cli/internal/adapters"
 	"harness_cli/internal/adapters/deployadapters"
+	"harness_cli/internal/adapters/eventadapters"
+	"harness_cli/internal/adapters/judgeadapters"
 	"harness_cli/internal/adapters/openrouteradapters"
 	"harness_cli/internal/adapters/processadapters"
 	"harness_cli/internal/adapters/webadapters"
@@ -31,6 +33,7 @@ import (
 	"harness_cli/internal/logger"
 	"harness_cli/internal/models/benchmodels"
 	"harness_cli/internal/models/deploymodels"
+	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
 	"harness_cli/internal/models/monitormodels"
 	"harness_cli/internal/models/sharedmodels"
@@ -91,8 +94,11 @@ type App struct {
 	IntentService        types.IntentService
 	SpecService          types.SpecService
 	EventLogService      types.EventLogService
+	PhaseRuns            types.PhaseRunReporter        // D97: ends the phases a command or a tool call left open, in the events
+	buildCostRecorder    types.BuildCostRecorder       // counts the model calls; a candidate App also counts for the live project
 	installNoticeSink    types.EventSink               // the live project's, in a candidate App; nil means EventLogService
 	EventObserver        types.ObservedEventLogService // ADR 0009: the agent's TUI watches every event
+	EventRunID           string                        // feature 012: run id of the events no agent run owns, such as phase_started
 	AgentService         types.AgentService            // ADR 0009: the interactive agent `forge` runs
 	AgentToolbox         types.AgentToolbox            // ADR 0009: the tools the agent calls (tests call them too)
 	AgentModel           string                        // ADR 0009: the model the agent starts with
@@ -149,10 +155,12 @@ type App struct {
 	HolisticJudgeService types.HolisticJudgeService // S48, for S54 via S61
 	AcceptanceService    types.AcceptanceService    // S49
 	ReportRenderService  types.ReportRenderService  // S50, S54 may call RenderHTML
-	ApprovalService      types.ApprovalService      // S51
-	RunQueryService      types.RunQueryService      // S51
-	DeployService        types.DeployService        // S51
-	SpecDiffService      types.SpecDiffService      // S52, for S54, S56, S63
+	// ReportCommandRenderService is the guarded report stage for `forge report`.
+	ReportCommandRenderService types.ReportRenderService
+	ApprovalService            types.ApprovalService // S51
+	RunQueryService            types.RunQueryService // S51
+	DeployService              types.DeployService   // S51
+	SpecDiffService            types.SpecDiffService // S52, for S54, S56, S63
 	// Wave 7.
 	VerifyService          types.VerifyService          // S54, for S62, S63, S64
 	MonitorService         types.MonitorService         // S55, for S63
@@ -236,9 +244,8 @@ func NewApplication(appConfig types.Config, forgeFileStore types.FileStore, proj
 	}
 	useLiveProjectOutputs(application, sharedAdapters)
 	wrapPhaseServiceToGrowForgeIndex(application, sharedAdapters)
+	addBuildCostRecorder(application, sharedAdapters)
 	addContractServices(application, builtRepositories)
-	addEventLogService(application, builtRepositories)
-	addFrameworkCheck(application, builtRepositories)
 	err = addAgentServices(application, builtRepositories)
 	if err != nil {
 		return nil, err
@@ -290,7 +297,7 @@ func addForgeAgentService(application *App, builtRepositories RepositorySet, for
 		application.AgentModel = application.LoginService.SavedAgentModel()
 	}
 	toolbox := agent.NewToolbox(types.ToolboxDependencies{
-		ProjectService: application.ProjectService, PhaseService: application.PhaseService,
+		ProjectService: application.ProjectService, PhaseService: application.PhaseService, PhaseRuns: application.PhaseRuns,
 		IntentService: application.IntentService, IntakeService: application.IntakeService,
 		ResearchFacetService: application.ResearchFacetService, ResearchRepository: builtRepositories.researchRepository,
 		QuoteVerifierService: application.QuoteVerifierService, GapService: application.GapService,
@@ -315,6 +322,8 @@ func addForgeAgentService(application *App, builtRepositories RepositorySet, for
 		SecretScanner:               application.SecretScanner,
 		ConfigService:               application.ConfigService,
 		ModelPrices:                 application.ModelPriceCatalog,
+		EventSink:                   application.EventLogService,
+		EventRunID:                  application.eventRunID,
 	})
 }
 
@@ -370,6 +379,8 @@ func addLaterWaveServices(application *App, builtRepositories RepositorySet, for
 // Later wire specs add one field per new repository.
 type RepositorySet struct {
 	projectRepository types.ProjectRepository
+	// lockingForgeFileStore is the .forge store with the lock that protects state.json between Forge processes.
+	lockingForgeFileStore types.LockingFileStore
 	// forgeIndexRepository reads and writes FORGE.md in the project store.
 	forgeIndexRepository types.ForgeIndexRepository
 	// credentialsRepository holds the user's OpenRouter key in .forge/credentials.json (ADR 0008).
@@ -380,6 +391,7 @@ type RepositorySet struct {
 	savedAnswersRepository  types.SavedAnswersRepository
 	specRepository          types.SpecRepository
 	eventRepository         types.EventRepository
+	eventTextRepository     types.EventTextRepository
 	sessionRepository       types.SessionRepository
 	profileRepository       types.ProfileRepository
 	// Wave 2: research uses the .forge store, recipes are embedded, locks use the project store.
@@ -424,6 +436,7 @@ type RepositorySet struct {
 func NewRepositorySet(forgeFileStore types.FileStore, projectFileStore types.FileStore) RepositorySet {
 	return RepositorySet{
 		projectRepository:       sharedrepositories.NewProjectRepository(forgeFileStore),
+		lockingForgeFileStore:   storage.AsLockingFileStore(forgeFileStore),
 		forgeIndexRepository:    sharedrepositories.NewForgeIndexRepository(projectFileStore),
 		credentialsRepository:   sharedrepositories.NewCredentialsRepository(storage.AsSecretFileStore(forgeFileStore)),
 		projectConfigRepository: sharedrepositories.NewProjectConfigRepository(forgeFileStore),
@@ -432,6 +445,7 @@ func NewRepositorySet(forgeFileStore types.FileStore, projectFileStore types.Fil
 		savedAnswersRepository:  intakerepositories.NewSavedAnswersRepository(forgeFileStore),
 		specRepository:          designrepositories.NewSpecRepository(forgeFileStore),
 		eventRepository:         sharedrepositories.NewEventRepository(forgeFileStore),
+		eventTextRepository:     sharedrepositories.NewEventTextRepository(forgeFileStore),
 		sessionRepository:       sharedrepositories.NewSessionRepository(forgeFileStore),
 		profileRepository:       sharedrepositories.NewProfileRepository(forgeFileStore, assets.ProfileFiles),
 
@@ -502,8 +516,10 @@ func addProjectServices(application *App, builtRepositories RepositorySet) error
 	application.LoginService = shared.NewLoginService(builtRepositories.credentialsRepository,
 		openrouteradapters.NewKeyChecker(config.LoadAgentConfig().APIBaseURL), application.ConfigService,
 		frameworkFinder, application.ModelPriceCatalog, application.Logger)
-	application.PhaseService = shared.NewPhaseService(builtRepositories.projectRepository,
+	// Other Forge processes may work in the same project, so every change of state.json holds the lock (D102).
+	phaseService := shared.NewPhaseService(builtRepositories.projectRepository,
 		builtRepositories.auditRepository, application.Logger, application.CurrentTime)
+	application.PhaseService = shared.NewLockedPhaseService(phaseService, builtRepositories.lockingForgeFileStore, application.Logger)
 	return nil
 }
 
@@ -579,6 +595,15 @@ func wrapPhaseServiceToGrowForgeIndex(application *App, sharedAdapters *types.Ag
 		application.ForgeIndexService, application.Logger)
 }
 
+// addBuildCostRecorder sets who counts the model calls: the PhaseService of this App, and for a candidate App
+// (sharedAdapters given) also the one of the live project. It needs the PhaseService without events.
+func addBuildCostRecorder(application *App, sharedAdapters *types.AgentAdapters) {
+	application.buildCostRecorder = application.PhaseService
+	if sharedAdapters != nil && sharedAdapters.BuildCostRecorder != nil {
+		application.buildCostRecorder = shared.NewCandidateCostRecorder(sharedAdapters.BuildCostRecorder, application.PhaseService)
+	}
+}
+
 // addContractServices builds the intent and spec services.
 func addContractServices(application *App, builtRepositories RepositorySet) {
 	application.SpecService = design.NewSpecService(builtRepositories.specRepository, application.Logger)
@@ -587,30 +612,93 @@ func addContractServices(application *App, builtRepositories RepositorySet) {
 		types.SecretEnvFileSettings{BaseEnvironment: os.Environ()}, application.Logger)
 }
 
-// addEventLogService builds the event log. It needs PhaseService, so it runs after addProjectServices.
-func addEventLogService(application *App, builtRepositories RepositorySet) {
+// addEventLogService builds the event log, then makes PhaseService report its phases to it. It needs PhaseService, so
+// it runs after addProjectServices. The log itself keeps the PhaseService without events: it adds costs while it
+// writes an event, and must never start a second event inside the first.
+func addEventLogService(application *App, builtRepositories RepositorySet) error {
+	eventRunID, err := shared.NewPolicyRunID(application.CurrentTime())
+	if err != nil {
+		return sharederrors.NewErrBuildingApplication(eventRunIDPart, err)
+	}
+	application.EventRunID = eventRunID
 	eventLogService := shared.NewEventLogService(builtRepositories.eventRepository,
-		builtRepositories.sessionRepository, application.PhaseService, scannerEventRedactor{scanner: application.SecretScanner},
-		application.Logger, application.CurrentTime)
+		builtRepositories.sessionRepository, application.buildCostRecorder, scannerEventRedactor{scanner: application.SecretScanner},
+		builtRepositories.eventTextRepository, application.Logger, application.CurrentTime)
 	// Every later service writes through the observed log, so the agent's TUI can show their progress (ADR 0009).
 	application.EventObserver = shared.NewObservedEventLogService(eventLogService, scannerEventRedactor{scanner: application.SecretScanner})
 	application.EventLogService = application.EventObserver
+	phaseServiceWithEvents := shared.NewEventEmittingPhaseService(application.PhaseService, application.EventLogService,
+		application.EventLogService, application.eventRunID, application.CurrentTime)
+	application.PhaseService = phaseServiceWithEvents
+	application.PhaseRuns = phaseServiceWithEvents
+	return nil
 }
 
-// addFrameworkCheck makes every stage start compare the framework in config.json with the signed contract. It runs
-// before the stage services are built, so they all read the checked PhaseService.
+// eventRunID returns the run id of the events that no agent run owns.
+func (application *App) eventRunID() string {
+	return application.EventRunID
+}
+
+// addFrameworkCheck makes every stage compare config.json, the files of the stage and the product itself with the signed
+// contract, at its start and its end. It runs before the stage services are built, so they all read the checked
+// PhaseService.
 func addFrameworkCheck(application *App, builtRepositories RepositorySet) {
-	application.FrameworkChangeService = intake.NewFrameworkChangeService(types.IntakeDependencies{
+	evidenceSource := compiletarget.NewFrameworkEvidenceSource(newFrameworkEvidenceDependencies(application, builtRepositories))
+	application.FrameworkChangeService = intake.NewFrameworkChangeServiceWithEvidence(types.IntakeDependencies{
 		PhaseService: application.PhaseService, IntentService: application.IntentService,
 		IntentRepository: builtRepositories.intentRepository, EventSink: application.EventLogService,
 		Config: application.ConfigService, SpecRepository: builtRepositories.specRepository,
-	}, application.Logger, application.CurrentTime)
+		EventRepository: builtRepositories.eventRepository,
+	}, application.Logger, application.CurrentTime, evidenceSource)
 	application.uncheckedPhaseService = application.PhaseService
 	application.PhaseService = intake.NewFrameworkCheckedPhaseService(application.PhaseService, application.FrameworkChangeService)
+	intake.SetFrameworkCheckPhaseService(application.FrameworkChangeService, application.PhaseService)
 }
 
-// addAgentServices builds the profile service and the tool-call gate.
+// newFrameworkEvidenceDependencies says where the framework check reads its evidence. The compile and spec services are
+// built later, so the functions look them up when a stage is checked.
+func newFrameworkEvidenceDependencies(application *App, builtRepositories RepositorySet) compiletarget.FrameworkEvidenceDependencies {
+	return compiletarget.FrameworkEvidenceDependencies{
+		ProjectStore:            application.ProjectFileStore,
+		DeploymentRepository:    builtRepositories.deploymentRepository,
+		IntentRepository:        builtRepositories.intentRepository,
+		SpecRepository:          builtRepositories.specRepository,
+		ResearchRepository:      builtRepositories.researchRepository,
+		FacetProgressRepository: builtRepositories.facetProgressRepository,
+		SignedFramework: func() (string, error) {
+			intent, err := builtRepositories.intentRepository.FindIntent()
+			if err != nil {
+				return "", err
+			}
+			return intake.FrameworkOf(intent)
+		},
+		SpecHash: func() (string, error) {
+			spec, err := application.SpecService.GetSpec(designmodels.DefaultSpecPath)
+			if err != nil {
+				return "", err
+			}
+			return application.SpecService.SpecHash(spec)
+		},
+		CompileTargetNames: func() []string { return application.CompileService.TargetNames() },
+		SpecBuildChecker:   func() types.SpecBuildChecker { return application.SpecBuildChecker },
+		BuildHasPassed: func() (bool, error) {
+			state, err := application.uncheckedPhaseService.CurrentState()
+			if err != nil {
+				return false, err
+			}
+			return state.Phases[sharedmodels.PhaseBuild].Status == sharedmodels.PhaseStatusPassed, nil
+		},
+	}
+}
+
+// addAgentServices builds the event log that every agent writes to, the framework check of every stage, the profile
+// service and the tool-call gate. The framework check wraps the PhaseService with events, so a stage that the check
+// refuses never reports phase_started.
 func addAgentServices(application *App, builtRepositories RepositorySet) error {
+	if err := addEventLogService(application, builtRepositories); err != nil {
+		return err
+	}
+	addFrameworkCheck(application, builtRepositories)
 	toolGateSettings, err := newToolGateSettings(application.Config)
 	if err != nil {
 		return err
@@ -690,6 +778,7 @@ func NewLintRules(costService types.CostService, secretScanner types.SecretScann
 		lintrules.NewCostBudgetRule(costService),       // L0-08 (S22)
 		lintrules.NewDataEgressRule(),                  // L0-09 (S23)
 		lintrules.NewCanBeBuiltRule(buildChecker),      // L0-17 (feature 012)
+		lintrules.NewFieldFormatsRule(),                // L0-18 (S07 step 4)
 	}
 }
 
@@ -717,7 +806,8 @@ func addAgentAdapters(application *App, builtRepositories RepositorySet, sharedA
 	application.CoreAdapter = coreAdapter
 	judgeAdapter, err := newJudgeAdapter(application)
 	if err != nil {
-		judgeAdapter = unavailableJudgeAdapter{reason: err}
+		judgeAdapter = judgeadapters.NewEventEmittingJudgeAdapter(unavailableJudgeAdapter{reason: err},
+			eventadapters.ModelProviderUnavailable, application.EventLogService, application.CurrentTime)
 	}
 	application.JudgeAdapter = judgeAdapter
 }
@@ -752,7 +842,8 @@ func newJudgeAdapter(application *App) (types.JudgeAdapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return adapters.NewJudgeAdapterFromConfig(judgeConfig, application.ProcessRunner, application.CoreAdapter, *judgeProfile)
+	return adapters.NewJudgeAdapterFromConfig(judgeConfig, application.ProcessRunner, application.CoreAdapter,
+		*judgeProfile, application.EventLogService, application.CurrentTime)
 }
 
 // unavailableCoreAdapter stands in for a core whose settings are wrong; every call returns that error.
@@ -830,6 +921,7 @@ func HelperModelName(loginModel string) string {
 
 const (
 	modelPricesPart       = "model prices"
+	eventRunIDPart        = "event run id"
 	intentSlotCatalogPart = "intent slot catalog"
 
 	typeScriptTemplatesPart = "typescript templates"
@@ -1097,7 +1189,7 @@ func addGapAndDesignServices(application *App, builtRepositories RepositorySet) 
 // newGapDependencies returns the parts of the gap service. The no-research gap service (S75) reuses them.
 func newGapDependencies(application *App, builtRepositories RepositorySet) types.GapDependencies {
 	return types.GapDependencies{
-		PhaseService: application.PhaseService, IntentService: application.IntentService,
+		PhaseService: application.uncheckedPhaseService, IntentService: application.IntentService,
 		ResearchRepository: builtRepositories.researchRepository, ProfileService: application.ProfileService,
 		CoreAdapter: application.CoreAdapter, EventSink: application.EventLogService,
 		FrameworkChangeService: application.FrameworkChangeService,
@@ -1109,7 +1201,7 @@ func newGapDependencies(application *App, builtRepositories RepositorySet) types
 func newDesignDependencies(application *App, builtRepositories RepositorySet,
 	specLintService types.SpecLintService) types.DesignServiceDependencies {
 	return types.DesignServiceDependencies{
-		PhaseService: application.PhaseService, IntentService: application.IntentService,
+		PhaseService: application.uncheckedPhaseService, IntentService: application.IntentService,
 		ResearchRepository: builtRepositories.researchRepository, SpecService: application.SpecService,
 		SpecRepository: builtRepositories.specRepository, VariantRepository: builtRepositories.variantRepository,
 		ProfileService: application.ProfileService, CoreAdapter: application.CoreAdapter,
@@ -1140,7 +1232,8 @@ func addNodeTestServices(application *App) error {
 
 // addEvalServices builds LLM node evals (S40) and agent trajectory evals (S41).
 func addEvalServices(application *App, builtRepositories RepositorySet, projectDirectory string, forgeDirectory string) {
-	evalSetGenerator := verify.NewEvalSetGenerator(application.CoreAdapter, application.Logger)
+	evalSetGenerator := verify.NewEvalSetGenerator(application.CoreAdapter, application.Logger, application.EventLogService,
+		application.CurrentTime)
 	application.LLMEvalService = verify.NewLLMEvalService(application.SpecService,
 		builtRepositories.intentRepository, builtRepositories.researchRepository, builtRepositories.evalRepository,
 		evalSetGenerator, application.NodeRunner, application.JudgeAdapter,
@@ -1158,6 +1251,8 @@ func addSimulationService(application *App, builtRepositories RepositorySet, pro
 		PhaseService: application.PhaseService, SpecService: application.SpecService,
 		IntentService: application.IntentService, SimulationRepository: builtRepositories.simulationRepository,
 		NodeRunner: application.NodeRunner, SecretEnvFileService: application.SecretEnvFileService,
+		EventSink: application.EventLogService, EventRunID: application.eventRunID,
+		FrameworkChangeService: application.FrameworkChangeService,
 	}, types.SimulationSettings{ProjectDirectory: projectDirectory, StateDirectory: forgeDirectory,
 		RandomSource: rand.Reader, NodeCommand: application.NodeConfig.Command}, application.Logger, application.CurrentTime)
 }
@@ -1184,7 +1279,7 @@ func addBuildService(application *App, builtRepositories RepositorySet, projectD
 		IntentService: application.IntentService, ProfileService: application.ProfileService,
 		CompileService: application.CompileService, TestGenerationService: application.TestGenerationService,
 		L1RunnerService: application.L1RunnerService, CoreAdapter: application.CoreAdapter,
-		EventSink: application.EventLogService, ProjectFileStore: application.ProjectFileStore,
+		EventSink: application.EventLogService, EventRunID: application.eventRunID, ProjectFileStore: application.ProjectFileStore,
 		DeploymentRepository: builtRepositories.deploymentRepository, ExportService: exportService,
 		SecretEnvFileService:      application.SecretEnvFileService,
 		ProductEnvironmentService: application.ProductEnvironmentService,
@@ -1215,6 +1310,7 @@ func addAcceptanceAndReport(application *App, builtRepositories RepositorySet, f
 	application.ReportRenderService = monitor.NewReportRenderServiceWithDiagram(builtRepositories.forgeReportRepository,
 		builtRepositories.projectReportRepository, forgeFileStore, application.ProjectFileStore,
 		application.SecretScanner, application.Logger, application.SpecService, application.SpecDiagramService)
+	application.ReportCommandRenderService = monitor.NewGuardedReportRenderService(application.ReportRenderService, application.FrameworkChangeService)
 }
 
 // addDeployServices builds approvals, run queries and the deploy service (S51).
@@ -1235,7 +1331,7 @@ func addDeployServices(application *App, builtRepositories RepositorySet, forgeF
 		return nil //nolint:nilerr // a bad deploy setting must not stop start-up: the stand-in reports it on first use
 	}
 	dependencies := types.DeployDependencies{
-		PhaseService: application.PhaseService, IntentService: application.IntentService,
+		PhaseService: application.uncheckedPhaseService, IntentService: application.IntentService,
 		SpecService: application.SpecService, ApprovalService: application.ApprovalService,
 		DeploymentRepository: builtRepositories.deploymentRepository, RunRepository: builtRepositories.runRepository,
 		Deployer:   NewDeployer(deployConfig, application.ProcessRunner, forgeFileStore, forgeDirectory),
@@ -1362,7 +1458,7 @@ func addWaveSevenServices(application *App, builtRepositories RepositorySet) err
 // addVerifyService builds the L0-L4 verify ladder (S54) with S58's agent eval runner.
 func addVerifyService(application *App, builtRepositories RepositorySet, projectDirectory string,
 	forgeDirectory string) error {
-	agentEvalRunner, err := newAgentEvalRunner(application, builtRepositories, projectDirectory, forgeDirectory)
+	agentEvalRunner, err := newAgentEvalRunner(application, projectDirectory, forgeDirectory)
 	if err != nil {
 		return err
 	}
@@ -1390,20 +1486,20 @@ func newVerifyDependencies(application *App, builtRepositories RepositorySet,
 		HTMLWriter:             ReportPageWriter{RenderService: application.ReportRenderService},
 		AgentEvalRunner:        agentEvalRunner, // nil when the sidecar settings are bad
 		FrameworkChangeService: application.FrameworkChangeService,
-		Clock:                  application.CurrentTime, Logger: application.Logger,
+		EventSink:              application.EventLogService, EventRunID: application.eventRunID,
+		Clock: application.CurrentTime, Logger: application.Logger,
 	}
 }
 
 // newAgentEvalRunner builds S58's runner for S54's AgentEvalRunner port, or nil when the sidecar settings are bad.
-func newAgentEvalRunner(application *App, builtRepositories RepositorySet, projectDirectory string,
-	forgeDirectory string) (types.AgentEvalRunner, error) {
+func newAgentEvalRunner(application *App, projectDirectory string, forgeDirectory string) (types.AgentEvalRunner, error) {
 	sidecarConfig, err := config.LoadSidecarConfig()
 	if err != nil {
 		return nil, nil //nolint:nilerr // recorded runs only: agent nodes stay unknown (fail closed)
 	}
 	agentEvalRunner, err := verify.NewAgentSDKEvalRunner(types.AgentSDKEvalRunnerDependencies{
 		TemplateFiles: assets.AgentSDKTemplateFiles, HashSpec: application.SpecService.SpecHash,
-		NodeRunner: application.NodeRunner, EventRepository: builtRepositories.eventRepository,
+		NodeRunner: application.NodeRunner, EventRepository: application.EventLogService,
 		ProjectFileStore:    application.ProjectFileStore,
 		SandboxDirectory:    filepath.Join(forgeDirectory, "sandbox", "agent-eval"),
 		FixturesDirectory:   filepath.Join(projectDirectory, "tests", "fixtures"),
@@ -1543,7 +1639,7 @@ func newFixLoopService(application *App, builtRepositories RepositorySet, projec
 func newFixLoopDependencies(application *App, builtRepositories RepositorySet,
 	verifyService types.VerifyService) types.FixLoopDependencies {
 	return types.FixLoopDependencies{
-		VerifyService: verifyService, PhaseService: application.PhaseService,
+		VerifyService: verifyService, PhaseService: application.PhaseService, PhaseRuns: application.PhaseRuns,
 		SpecService: application.SpecService, IntentService: application.IntentService,
 		ProfileService: application.ProfileService, CoreAdapter: application.CoreAdapter,
 		EventSink: application.EventLogService, ProjectFileStore: application.ProjectFileStore,
@@ -1589,6 +1685,7 @@ func addAdoptService(application *App, builtRepositories RepositorySet, forgeFil
 		EventSink: application.EventLogService, SecretScanner: application.SecretScanner,
 		ProjectFileStore: application.ProjectFileStore, ForgeFileStore: forgeFileStore,
 		N8nNodeTypesJSON: assets.N8nNodeTypesJSON, Logger: application.Logger,
+		CurrentTime: application.CurrentTime,
 	})
 	if err != nil {
 		return sharederrors.NewErrBuildingApplication(adoptPart, err)
@@ -1674,7 +1771,9 @@ func addUpdateService(application *App, builtRepositories RepositorySet, forgeFi
 		SharedAdapters: types.AgentAdapters{ProcessRunner: application.ProcessRunner, CoreAdapter: application.CoreAdapter,
 			JudgeAdapter: application.JudgeAdapter, LoginService: application.LoginService,
 			CredentialsDirectory: application.CredentialsDirectory, ForgeIndexService: application.ForgeIndexService,
+			BuildCostRecorder: application.PhaseService,
 			InstallNoticeSink: application.EventLogService},
+		PhaseRuns: application.PhaseRuns,
 	}
 	updateService, err := monitor.NewUpdateService(NewUpdateDependencies(application, builtRepositories, forgeFileStore))
 	if err != nil {
@@ -1699,6 +1798,7 @@ func NewUpdateDependencies(application *App, builtRepositories RepositorySet,
 		ProfileService:              application.ProfileService, CoreAdapter: application.CoreAdapter,
 		EventSink:           application.EventLogService,
 		WorkspaceRepository: monitorrepositories.NewUpdateWorkspaceRepository(forgeFileStore, application.ProjectFileStore),
+		StateLock:           builtRepositories.lockingForgeFileStore,
 		CandidateFactory:    application.CandidateServicesFactory,
 		ShadowRunService:    simulate.NewShadowRunService(application.Logger),
 		Logger:              application.Logger, CurrentTime: application.CurrentTime, RandomSource: rand.Reader,
@@ -1712,6 +1812,7 @@ type CandidateServicesFactory struct {
 	forgeDirectory string // absolute FORGE_DIR of the live App
 	logger         *slog.Logger
 	SharedAdapters types.AgentAdapters
+	PhaseRuns      types.PhaseRunReporter // the live App's: a command that ends also ends the candidate's phases
 }
 
 // OpenWorkspace builds a candidate App over the workspace folders and returns the services S63 uses. Folders
@@ -1731,6 +1832,7 @@ func (factory CandidateServicesFactory) OpenWorkspace(workspace monitormodels.Up
 	if err != nil {
 		return types.CandidateServices{}, err
 	}
+	factory.PhaseRuns.AddCandidate(candidateApplication.PhaseRuns)
 	return types.CandidateServices{
 		PhaseService:         candidateApplication.PhaseService,
 		SpecService:          candidateApplication.SpecService,
@@ -1896,7 +1998,7 @@ func addAblationServices(application *App, builtRepositories RepositorySet) erro
 // newNoResearchVerifyService builds the verify ladder with the no-research lint and traceability services (steps 2 and 3).
 func newNoResearchVerifyService(application *App, builtRepositories RepositorySet, noResearchLintService types.SpecLintService,
 	projectDirectory string, forgeDirectory string) (types.VerifyService, error) {
-	agentEvalRunner, err := newAgentEvalRunner(application, builtRepositories, projectDirectory, forgeDirectory)
+	agentEvalRunner, err := newAgentEvalRunner(application, projectDirectory, forgeDirectory)
 	if err != nil {
 		return nil, err // already a typed building error
 	}

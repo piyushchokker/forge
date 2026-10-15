@@ -57,6 +57,7 @@ func NewRootCommand(application *app.App) *cobra.Command {
 		EventObserver:     application.EventObserver, Model: application.AgentModel,
 		ProjectDirectory: application.AbsoluteProjectDirectory,
 		MemoryService:    application.AgentMemoryService, ReflectOnExit: application.AgentReflectOnExit,
+		CurrentTime: application.CurrentTime,
 	})
 	return rootCommand
 }
@@ -66,7 +67,7 @@ func NewRootCommand(application *app.App) *cobra.Command {
 func registerInternalCommands(rootCommand *cobra.Command, application *app.App) {
 	// A long install says what it does on stderr, so stdout keeps only the result.
 	rootCommand.PersistentPreRun = func(command *cobra.Command, arguments []string) {
-		application.EventObserver.SetListener(agentcommands.NewNoticePrinter(command.ErrOrStderr()))
+		application.EventObserver.AddListener(agentcommands.NewNoticePrinter(command.ErrOrStderr()))
 	}
 
 	intentCommand := intakecommands.NewIntentCommand(application.IntentService)
@@ -95,7 +96,7 @@ func registerInternalCommands(rootCommand *cobra.Command, application *app.App) 
 		simulatecommands.NewSimulateCommand(application.SimulationService),
 		buildcommands.NewBuildCommand(application.BuildService),
 		verifycommands.NewAcceptCommand(application.AcceptanceService),
-		monitorcommands.NewReportCommand(application.ReportRenderService),
+		monitorcommands.NewReportCommand(application.ReportCommandRenderService),
 		deploycommands.NewUndeployCommand(application.DeployService),
 		monitorcommands.NewLogsCommand(application.RunQueryService),
 		deploycommands.NewApprovalsCommand(application.ApprovalService),

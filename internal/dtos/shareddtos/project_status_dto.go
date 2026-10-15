@@ -12,9 +12,12 @@ type ProjectStatusDTO struct {
 	UnknownCostTokens  int               `json:"unknown_cost_tokens"`        // tokens without a known price
 	HasUnknownCost     bool              `json:"has_unknown_cost"`           // some run has an unknown cost, even with 0 counted tokens
 	CostIsEstimate     bool              `json:"cost_is_estimate"`           // some part of build_cost_usd comes from a price list
+	CodexCalls         int               `json:"codex_calls"`                // calls of the Codex judge, which has no price
+	CodexTokens        int               `json:"codex_tokens"`               // their tokens; never part of unknown_cost_tokens
 	Phases             []PhaseStatusDTO  `json:"phases"`                     // always 8, pipeline order
 	Gates              []GateDecisionDTO `json:"gates"`                      // every record, oldest first; [] when none
 	StoppedRun         *StoppedRunDTO    `json:"stopped_run,omitempty"`      // the last run, only when it was stopped before it started
+	FrameworkLine      string            `json:"framework_line,omitempty"`   // "Framework   crewai = crewai, ok"; only with a signed contract
 	FrameworkNotice    string            `json:"framework_notice,omitempty"` // only when config.json disagrees with the signed framework
 	RunsError          string            `json:"runs_error,omitempty"`       // why the runs could not be read; then StoppedRun says nothing
 }

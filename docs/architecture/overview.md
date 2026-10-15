@@ -158,6 +158,112 @@ Each is loaded by the owning spec's `internal/config/<domain>_config.go`.
 There is no environment variable for a model API key. Every model call goes to OpenRouter with the key the user
 saved with `forge login` in `<FORGE_DIR>/credentials.json` ([ADR 0008](../decisions/0008-openrouter-with-per-user-keys.md)).
 
+## The framework check
+
+The signed contract names one framework. Fixed code, never a model, checks at the start and the end of every stage that
+everything the stage works with is for that framework (feature 012, slice 5). No setting or flag switches it off.
+
+1. `GuardFrameworkMatches` (`internal/services/intake/framework_change_service_guards.go`) is the one check. It asks a
+   person once when `config.json` names another framework, compares `spec.yaml`, and then compares the evidence.
+2. The evidence comes in through `intake.FrameworkEvidenceSource`, because `intake` may not import `compile-target`.
+   `compile-target/framework_evidence_source.go` reads it: research files, the build check of the design, the name of the
+   compile target, the product itself and `deployment.json`.
+3. `DetectFramework` (`compile-target/detect_framework.go`) reads the product folder. Every condition of a framework must
+   hold: its label, the hash of the current spec, and the files and imports only that framework has.
+
+| Who calls it | Stages |
+|---|---|
+| `NewFrameworkCheckedPhaseService`, around the phase service | every phase that starts, goes on or completes |
+| the services of research, design, verify, acceptance and deploy | the steps that do not start or complete a phase themselves |
+| `DeployService` | each deploy and each run of the live workflow |
+| the tool `render_report` | the report, which also prints the saved checks of all stages |
+
+- **A failed check stops the stage** with exit code 6. Nothing is repaired and no product file changes.
+- **Missing proof is a failure** (`framework_not_proven`). Only a run of a product that was deployed before this check
+  existed goes on without a label or a hash, with a warning; it stops when the product is for another framework.
+- **A check that cannot be saved** stops the stage too (exit code 1), so the event log has every check that passed.
+- **"Converted, not tested".** Verify and simulate run the TypeScript project. For every other framework their result
+  says so, until the tests run the export itself.
+
+## The event log
+
+`.forge/events.jsonl` is the record of what happened in a project: one JSON line per event, written while the work goes
+on. Every event goes through `EventLogService`, the only writer (feature 012, slice 2).
+
+| Field | Meaning |
+|---|---|
+| `at`, `run_id`, `type`, `data` | when, in which run, what, and its details |
+| `schema_version` | 2. Forge still reads version 1, which has none of the three fields below. |
+| `seq` | 1, 2, 3 … in the order of the lines. A log that began in version 1 starts at 1 with its first new event. |
+| `phase` | the phase that was running; left out outside a phase |
+| `elapsed_ms` | time since the first event of the same `run_id` |
+
+| Type | Sent by | Says |
+|---|---|---|
+| `phase_started`, `phase_finished` | `NewEventEmittingPhaseService`, around the phase service | the phase; at the end also the time and `passed`, `failed` or `cancelled` |
+| `progress` | research after each topic; build after each node; verify after each layer; simulation before and after its harness | how many parts are done |
+| `model_call` | `NewEventEmittingJudgeAdapter`, around every judge; `RunHelperModel`, for every helper call of the core; `callHelperModel`, for the chat's own helper calls | role, provider, model, tokens, time, result and cost; `cost_usd` is null when nobody knows the cost |
+| `repair` | the fix loop, design, update and adopt | what is wrong, at most 200 characters, and which repair this is |
+| `waiting_for_user` | `NewWaitingEventPrompter`, around the agent session's prompter | the question, when the wait starts and when it ends |
+| `framework_check` | `GuardFrameworkMatches`, at the start and the end of every stage | `stage`, `moment` (`start` or `end`), `expected`, `found`, `source` (the files that were compared) and `result`: `ok`, `warning`, `mismatch` or `not_proven` |
+| `tool_limit` | nothing yet | reserved for a later slice |
+
+- **A lost event.** A failed write of a `progress`, `phase_…`, `repair`, `model_call` or `waiting_for_user` event stops
+  nothing. A failed write of a run's own events, such as `run_finished` with its cost, still stops the phase.
+- **Every phase ends.** A phase that a command or a tool call of the chat leaves open gets its `phase_finished` when that
+  call ends (`PhaseRunReporter.EndRun`): `cancelled` after Ctrl-C or Esc, `failed` after another error. Only the event is
+  added; `state.json` still says "running", so `forge resume` goes on with the phase. A phase that waits for the user at a
+  gate is not over.
+- **A phase can go on in a later process.** Which phase is open, and since when, is read from this file and not from
+  memory. So a phase that waited at a gate, or whose process was killed, keeps its one `phase_started`, gets one
+  `phase_finished` with the time since that start, and every event in between carries the phase. A service that finds its
+  phase already running calls `PhaseService.ContinuePhase`: after a cancel that sends a new `phase_started`. When an
+  earlier phase starts again, a later phase that is still open ends as `cancelled`.
+- **The repairs of verify belong to verify.** The fix loop calls `PhaseRunReporter.KeepPhaseOpen`, so a failed try blocks
+  the phase in `state.json` as always but does not end it here. The phase ends once, after the last try.
+- **Secrets go first.** The event log removes secrets from a text before it shortens the text.
+- **A half-written last line** (a process was killed while it wrote) costs only that line. The next event starts on its
+  own line, and the numbers go on from the last readable event. The search for the open phases proves nothing, so
+  it skips such a line and logs how many lines it skipped (`ListReadableEvents`). Readers that prove something are strict
+  (`ListEvents`): the agent evals of verify and the bench scorecard. They stop with an error that names the line, because
+  the lost event could be the one that fails the check. The error itself says to remove that line from `events.jsonl` and run the command again.
+- **Two processes in one phase.** When two processes run the same phase and one of them is cancelled, the log ends the
+  phase for both; `state.json` stays right.
+- **A helper call is counted once.** A helper call of the core has a `run_finished` and a `model_call` event. Only
+  `run_finished` adds to the cost.
+- **Codex has no price.** The event log counts the calls and tokens of Codex in `state.json`. `forge status` and `/cost`
+  show them on their own line, and the phase lines of `forge new` next to the dollars, never as "$0.00". A scripted judge
+  is free, so it adds nothing. A Codex call counts also when its event could not be written. Every change of `state.json`
+  holds a lock on the `.forge` folder (`NewLockedPhaseService`), so parallel Forge processes lose no count and no cost.
+- **The wait for the lock ends after 10 seconds** with `ErrProjectBusy` (exit code 4), which says what to do. A cost or a
+  Codex call that cannot be saved then is not an error, because the model call is already paid: it waits in memory, and
+  the next change of `state.json` in the same process saves it. A process that ends before that has it only in
+  `events.jsonl`.
+- **An update keeps every cost.** `forge update` installs an older copy of `state.json`, also when it goes back to the
+  version before. It takes the costs and calls from the live file first, under the lock; the phases and gates are those
+  of the installed version. A model call of the candidate counts in the live project at once (`NewCandidateCostRecorder`),
+  so an update that fails or is aborted still shows what it cost.
+- **A `seq` can repeat** when two Forge processes write at the same moment. No reader sorts or filters by it.
+- **Thinking text is never in the log**, only the number of thinking tokens. A text field named `thinking`,
+  `thinking_text` or `reasoning` is removed before an event is stored or shown.
+- **A long text is saved once.** An `assistant_text` or `tool_result` event keeps its cut `text` (8 192 characters plus
+  `…[truncated]`) and a `text_hash`; the cleaned full text is saved at `.forge/runs/<run-id>/texts/<hash>.txt` by the
+  event text repository. The sidecar sends the full text once as `full_text` when it was cut, up to 256 KiB; above
+  that limit it sends `text_too_long: true` and no `full_text`. A text above the limit is not saved, and a failed
+  save never stops the run. The hash is always the one Forge computed. A secret is removed before the text is cut and
+  before the hash is taken, so it is in neither the event nor the file.
+- **Heartbeat and status line.** After 15 silent seconds the chat screen, `forge -p` and a long internal command show
+  the current label and elapsed time, then every 15 seconds. No heartbeat is shown while a question waits for the
+  user: a terminal prompt pauses the command heartbeat until the answer, and `forge login` prints no heartbeat. The
+  status line shows the phase, label, elapsed seconds and total cost (`Design      planning (12 s)      total
+  $0.11`); an unknown cost says `unknown`, never `$0.00`.
+
+### `forge exec --json`
+
+Each line of its output has its own `seq`: the number of the line in this output. The event inside such a line has no
+`seq`, `phase` or `elapsed_ms`, because the event log adds these when it writes `events.jsonl`. The two numbers count
+different things, so do not compare them.
+
 ## How a cost is worked out
 
 OpenRouter names the real cost of a call in its answer. Forge uses that cost, and a list price only for the tokens no

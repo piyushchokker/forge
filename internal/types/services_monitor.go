@@ -89,6 +89,9 @@ type RenderedReportFile struct {
 	OutputPath  string // store-relative
 	DisplayPath string // filepath.Join(store.RootDirectory(), OutputPath)
 	Verdict     string // the report verdict as stored (redacted)
+	// FrameworkChain is the chain of saved framework checks and FrameworkProven says every stage ended ok.
+	FrameworkChain  string
+	FrameworkProven bool
 }
 
 // NorthStarProjectOpener builds the read-only repositories of one project folder.
@@ -262,6 +265,7 @@ type UpdateDependencies struct {
 	CoreAdapter                 CoreAdapter                 // S07
 	EventSink                   EventSink                   // S07 EventLogService
 	WorkspaceRepository         UpdateWorkspaceRepository   // D21
+	StateLock                   LockingFileStore            // the live .forge folder; an install holds its lock
 	CandidateFactory            CandidateServicesFactory
 	ShadowRunService            ShadowRunService
 	ProductEnvironmentService   ProductEnvironmentService // asks before an update installs Python packages, and repairs live's

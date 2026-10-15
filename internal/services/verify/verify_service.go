@@ -36,6 +36,7 @@ const (
 	verifyBuildCostUnavailable    = "build cost unavailable: "
 	verifyAssertionAgentEvalInfra = "agent_eval_infra"
 	verifyAssertionAgentEvalCases = "agent_eval_cases"
+	verifyProgressLabel           = "verify layers"
 	verifyJudgeFellBackMetric     = "judge_fell_back"
 	verifyJudgeFellBackValue      = "true"
 )
@@ -112,7 +113,7 @@ func (service *verifyService) RunVerification(ctx context.Context, request reque
 	}
 
 	// 5. Move the phase only now, so it always points at a saved report: approve the gate or block the phase.
-	if err := service.recordVerifyGate(run, &outcome); err != nil {
+	if err := service.recordVerifyGate(ctx, run, &outcome); err != nil {
 		return outcome, err
 	}
 
@@ -167,6 +168,7 @@ func (service *verifyService) loadVerifyRun(request requests.VerifyRequest) (*ve
 		topLayer:  request.EffectiveTopLayer(),
 		dataEdges: HasDataEdges(spec),
 		layers:    map[string]verifymodels.LayerResult{},
+		runNotes:  intake.FrameworkTestNotes(intent),
 	}
 	return run, nil
 }
@@ -177,7 +179,7 @@ func (service *verifyService) startVerifyPhase(ctx context.Context, run *verifyR
 	service.logger.Info("verify started", "top_layer", run.topLayer, "scoped_count", len(run.request.ScopedNodeIDs), "full", run.request.Full)
 	if !run.request.IsFullRun() {
 		run.runNotes = append(run.runNotes, verifyPartialRunNote(run.request))
-		return intake.CheckFrameworkAndSpec(ctx, service.dependencies.FrameworkChangeService)
+		return intake.GuardStage(ctx, service.dependencies.FrameworkChangeService, nil, intake.FrameworkStageVerify, intake.FrameworkCheckStart)
 	}
 	if err := service.dependencies.PhaseService.StartPhase(sharedmodels.PhaseVerify); err != nil {
 		service.logger.Error("could not start the verify phase", "error", err)
@@ -200,8 +202,32 @@ func (service *verifyService) finishVerifyLayer(run *verifyRun, layerName string
 		layer.Notes = append(layer.Notes, fmt.Sprintf("%s%s is %s", VerifyNoteNotRun, layerName, shared.EffectiveLayerStatus(layer)))
 		run.stopped = true
 	}
+	_, alreadyFinished := run.layers[layerName]
 	run.layers[layerName] = layer
+	if !alreadyFinished {
+		service.emitVerifyProgress(run, len(run.layers))
+	}
 	service.logger.Info("verify layer done", "layer", layerName, "status", string(layer.Status))
+}
+
+// emitVerifyProgress reports how many layers of the ladder are done, out of the layers this run covers.
+func (service *verifyService) emitVerifyProgress(run *verifyRun, done int) {
+	if service.dependencies.EventRunID == nil {
+		return
+	}
+	shared.EmitProgress(service.dependencies.EventSink, service.dependencies.EventRunID(), verifyProgressLabel, done, verifyProgressTotal(run))
+}
+
+// verifyProgressTotal is how many layers the run's top layer covers.
+func verifyProgressTotal(run *verifyRun) int {
+	total := verifyLayerIndex(run.topLayer) + 1
+	if total < 1 {
+		total = 1
+	}
+	if total > len(verifyLadderOrder) {
+		total = len(verifyLadderOrder)
+	}
+	return total
 }
 
 // layerFromServiceError turns a layer service error into the layer result (R16). A cancellation comes back as
@@ -273,6 +299,7 @@ func (service *verifyService) decideVerifyFastPath(run *verifyRun) {
 	fastPathNote := VerifyNoteFastPath + strings.Join(decision.Reasons, "; ")
 	for _, layerName := range []string{verifymodels.LayerL1, verifymodels.LayerL2, verifymodels.LayerL3, verifymodels.LayerL4} {
 		run.layers[layerName] = verifymodels.LayerResult{Status: sharedmodels.CheckStatusSkipped, Notes: []string{fastPathNote}}
+		service.emitVerifyProgress(run, len(run.layers))
 	}
 	run.runNotes = append(run.runNotes, fastPathNote)
 	run.fastPath = true
@@ -521,6 +548,8 @@ func (service *verifyService) loadAgentEvalCases(node designmodels.SpecNode) ([]
 
 // recordedAgentEvalRunIDs returns every run id in the event log. The log is listed once per verify run, by the
 // first agent node that needs it, and kept on the run; a failed listing is tried again by the next agent node.
+// This is strict, like the trajectory check that reads the same log later: that check would stop at a line that cannot
+// be read, so stop before the missing evals are paid for.
 func (service *verifyService) recordedAgentEvalRunIDs(run *verifyRun) (map[string]bool, error) {
 	if run.recordedRunIDs != nil {
 		return run.recordedRunIDs, nil
@@ -775,13 +804,17 @@ func (service *verifyService) saveVerifyReport(report *verifymodels.VerifyReport
 
 // recordVerifyGate moves the verify phase after a full run (R20): a passing verdict approves verify_thresholds and
 // completes the phase; any other verdict blocks it. A partial run never touches the phase (D04).
-func (service *verifyService) recordVerifyGate(run *verifyRun, outcome *types.VerifyOutcome) error {
+func (service *verifyService) recordVerifyGate(ctx context.Context, run *verifyRun, outcome *types.VerifyOutcome) error {
+	changeService := service.dependencies.FrameworkChangeService
 	if !run.request.IsFullRun() {
-		return nil
+		return intake.GuardStage(ctx, changeService, nil, intake.FrameworkStageVerify, intake.FrameworkCheckEnd)
 	}
 	phaseService := service.dependencies.PhaseService
 	verdict := outcome.Report.Verdict
 	if verdict != verifymodels.VerdictPass && verdict != verifymodels.VerdictPassWithWarnings {
+		if err := intake.GuardStage(ctx, changeService, nil, intake.FrameworkStageVerify, intake.FrameworkCheckEnd); err != nil {
+			return err
+		}
 		err := phaseService.BlockPhase(sharedmodels.PhaseVerify, verdict+": see "+outcome.ReportPath)
 		service.logPhaseError("could not block the verify phase", err)
 		return err

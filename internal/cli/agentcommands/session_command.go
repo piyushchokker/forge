@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -26,6 +28,9 @@ const (
 	printFlagName = "print"
 	modelFlagName = "model"
 )
+
+// interruptedTurnWaitLimit is how long `forge` waits after the screen closed for a turn it interrupted.
+const interruptedTurnWaitLimit = 5 * time.Second
 
 // AttachSession makes the bare `forge` command start the agent: the interactive screen on a terminal, one prompt
 // with -p for scripts, and the help when nothing is a terminal and no prompt is given.
@@ -76,14 +81,17 @@ func runInteractiveSession(ctx context.Context, command *cobra.Command, services
 		NewTurnContext:    newTurnContextFrom(ctx),
 		MemoryService:     services.MemoryService,
 		ReflectOnExit:     services.ReflectOnExit,
+		CurrentTime:       services.CurrentTime,
 	}
-	program := tea.NewProgram(NewSessionModel(dependencies, sender),
+	sessionModel := NewSessionModel(dependencies, sender)
+	program := tea.NewProgram(sessionModel,
 		tea.WithInput(command.InOrStdin()), tea.WithOutput(command.OutOrStdout()), tea.WithContext(ctx))
 	sender.program = program
 	observer := ScreenObserver{Sender: sender}
 	services.EventObserver.SetListener(observer.forwardEvent)
 	defer services.EventObserver.SetListener(nil)
 	_, err := program.Run()
+	sessionModel.WaitForInterruptedTurn(interruptedTurnWaitLimit)
 	if err != nil && ctx.Err() == nil {
 		return sharederrors.NewErrWritingPrompt(err)
 	}
@@ -101,11 +109,24 @@ func runPrintSession(ctx context.Context, command *cobra.Command, services types
 		}
 	}
 	session := services.AgentService.NewSession(model)
-	prompter := sharedcommands.NewTerminalPrompter(command.InOrStdin(), command.OutOrStdout())
+	clock := services.CurrentTime
+	if clock == nil {
+		clock = time.Now
+	}
+	heartbeat := shared.NewHeartbeat(clock)
+	prompter := sharedcommands.NewTerminalPrompter(sharedcommands.WithCommandHeartbeat(ctx, heartbeat),
+		command.InOrStdin(), command.OutOrStdout())
 	observer := newPrintObserver(command.OutOrStdout())
+	observer.heartbeat = heartbeat
 	services.EventObserver.SetListener(observer.forwardEvent)
 	defer services.EventObserver.SetListener(nil)
+	heartbeat.Start("working")
+	stopWatching := sharedcommands.WatchHeartbeat(ctx, heartbeat, services.HeartbeatTicks, func(beat types.HeartbeatBeat) {
+		observer.printHeartbeat(beat)
+	})
 	err := services.AgentService.RunTurn(ctx, session, prompt, prompter, observer)
+	stopWatching()
+	heartbeat.Stop()
 	observer.endLine()
 	return err
 }
@@ -160,10 +181,13 @@ func IsInteractiveLaunch(arguments []string) bool {
 	return isTerminal(os.Stdin) && isTerminal(os.Stdout)
 }
 
-// printObserver writes what the agent does as plain text, for `forge -p`.
+// printObserver writes what the agent does as plain text, for `forge -p`. The mutex keeps a heartbeat that a
+// ticker prints from another goroutine in order with the streamed lines.
 type printObserver struct {
+	mutex         sync.Mutex
 	output        io.Writer
 	streamingKind string // "reasoning", "text" or "" when the last line is complete
+	heartbeat     types.Heartbeat
 }
 
 // newPrintObserver builds the observer.
@@ -173,13 +197,17 @@ func newPrintObserver(output io.Writer) *printObserver {
 
 // ReasoningDelta prints reasoning under a "Thinking" line.
 func (observer *printObserver) ReasoningDelta(text string) {
-	observer.startStream("reasoning", glyphReasoning+" Thinking…\n")
+	observer.mutex.Lock()
+	defer observer.mutex.Unlock()
+	observer.startStreamLocked("reasoning", glyphReasoning+" Thinking…\n")
 	writeText(observer.output, text)
 }
 
 // TextDelta prints the answer behind a bullet.
 func (observer *printObserver) TextDelta(text string) {
-	observer.startStream("text", glyphBullet+" ")
+	observer.mutex.Lock()
+	defer observer.mutex.Unlock()
+	observer.startStreamLocked("text", glyphBullet+" ")
 	writeText(observer.output, text)
 }
 
@@ -190,19 +218,29 @@ func (observer *printObserver) ModelCallFinished(*types.Session) {
 
 // ToolStarted prints the call.
 func (observer *printObserver) ToolStarted(call types.ToolCall) {
-	observer.endLine()
+	observer.mutex.Lock()
+	defer observer.mutex.Unlock()
+	observer.endLineLocked()
 	writeText(observer.output, glyphBullet+" "+toolTitle(call.Name)+"("+toolArgumentsSummary(call.Arguments)+")\n")
 }
 
 // ToolFinished prints the first lines of the result.
 func (observer *printObserver) ToolFinished(_ types.ToolCall, result types.ToolResult) {
+	observer.mutex.Lock()
+	defer observer.mutex.Unlock()
 	writeText(observer.output, renderToolResult(sessionStyles{}, result, 120)+"\n")
 }
 
-// forwardEvent prints a progress line of a phase service's own agent, or a notice from Forge itself.
+// forwardEvent notes the event for the heartbeat, then prints a progress line of a phase service's own agent, or a
+// notice from Forge itself.
 func (observer *printObserver) forwardEvent(event types.Event) {
+	if observer.heartbeat != nil {
+		observer.heartbeat.NoteEvent(event)
+	}
+	observer.mutex.Lock()
+	defer observer.mutex.Unlock()
 	if notice := noticeOfEvent(event); notice != "" {
-		observer.endLine()
+		observer.endLineLocked()
 		writeText(observer.output, SanitizeScreenText(notice)+"\n")
 		return
 	}
@@ -212,18 +250,33 @@ func (observer *printObserver) forwardEvent(event types.Event) {
 	}
 }
 
-// startStream writes the header of a new stream when the kind changes.
-func (observer *printObserver) startStream(kind string, header string) {
+// printHeartbeat ends the streamed line and prints one heartbeat line.
+func (observer *printObserver) printHeartbeat(beat types.HeartbeatBeat) {
+	observer.mutex.Lock()
+	defer observer.mutex.Unlock()
+	observer.endLineLocked()
+	writeText(observer.output, shared.HeartbeatText(beat)+"\n")
+}
+
+// startStreamLocked writes the header of a new stream when the kind changes. The caller holds mutex.
+func (observer *printObserver) startStreamLocked(kind string, header string) {
 	if observer.streamingKind == kind {
 		return
 	}
-	observer.endLine()
+	observer.endLineLocked()
 	observer.streamingKind = kind
 	writeText(observer.output, header)
 }
 
 // endLine finishes a streamed line.
 func (observer *printObserver) endLine() {
+	observer.mutex.Lock()
+	defer observer.mutex.Unlock()
+	observer.endLineLocked()
+}
+
+// endLineLocked finishes a streamed line. The caller holds mutex.
+func (observer *printObserver) endLineLocked() {
 	if observer.streamingKind == "" {
 		return
 	}
