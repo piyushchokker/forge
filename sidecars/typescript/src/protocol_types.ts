@@ -4,14 +4,8 @@
 // HelloParams are the params of sidecar.hello.
 export type HelloParams = { forge_version: string; protocol_version: number };
 
-// HelloResult is the answer to sidecar.hello. unavailable is present when the helper has no agent capabilities.
-export type HelloResult = {
-  protocol_version: 1;
-  language: "typescript";
-  sdk_version: string;
-  capabilities: string[];
-  unavailable?: { code: "sdk_not_installed" | "sdk_incomplete" };
-};
+// HelloResult is the answer to sidecar.hello.
+export type HelloResult = { protocol_version: 1; language: "typescript"; sdk_version: string; capabilities: string[] };
 
 // AgentRunParams are the validated params of agent.run (spec §4.4).
 export type AgentRunParams = {

@@ -231,18 +231,18 @@ type WaitingForUserData struct {
 // FrameworkCheckData is the payload of a framework_check event: what the chosen framework should hold and holds.
 type FrameworkCheckData struct {
 	Stage    string `json:"stage"`
-	Moment   string `json:"moment,omitempty"` // start or end of the stage
 	Expected string `json:"expected"`
 	Found    string `json:"found"`
 	Source   string `json:"source"`
-	Result   string `json:"result"` // ok, warning, mismatch or not_proven
+	Result   string `json:"result"`
 }
 
 // ToolLimitData is the payload of a tool_limit event: an agent reached the limit of one tool.
 type ToolLimitData struct {
-	Role  string `json:"role"`
-	Tool  string `json:"tool"`
-	Count int    `json:"count"`
+	Role   string `json:"role"`
+	Tool   string `json:"tool"`
+	Count  int    `json:"count"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // RunTimeSplit divides the time of one run into waiting for the user and working.

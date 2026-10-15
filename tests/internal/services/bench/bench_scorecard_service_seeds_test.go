@@ -184,7 +184,7 @@ func scorecardTestSeedVariant(t *testing.T, store types.FileStore, letter string
 	record := &designmodels.VariantRecord{
 		SchemaVersion: designmodels.CurrentVariantRecordSchemaVersion,
 		Letter:        letter,
-		Style:         "cheapest",
+		Style:         "balanced",
 		Title:         "Variant " + letter,
 		Tradeoffs:     []string{},
 		SpecPath:      "variants/" + letter + "/spec.yaml",

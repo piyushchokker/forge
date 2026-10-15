@@ -32,11 +32,8 @@ func NewReportCommand(reportRenderService types.ReportRenderService) *cobra.Comm
 				return err
 			}
 
-			// 3. Print where the page was written and the chain of framework checks.
+			// 3. Print where the page was written.
 			fmt.Fprintf(command.OutOrStdout(), "Report written to %s (verdict: %s).\n", renderedReportFile.DisplayPath, renderedReportFile.Verdict)
-			if renderedReportFile.FrameworkChain != "" {
-				fmt.Fprint(command.OutOrStdout(), renderedReportFile.FrameworkChain)
-			}
 			return nil
 		},
 	}

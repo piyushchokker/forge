@@ -17,7 +17,6 @@ class HelloResult(TypedDict):
     language: str
     sdk_version: str
     capabilities: list[str]
-    unavailable: NotRequired[dict]
 
 
 class AgentRunParams(TypedDict):
