@@ -47,8 +47,10 @@ type SimulationDependencies struct {
 	IntentService          IntentService
 	SimulationRepository   SimulationRepository
 	NodeRunner             NodeRunner
-	SecretEnvFileService   SecretEnvFileService
+	SecretEnvFileService   SecretEnvFileService   // feature 006; the harness gets the filled .env values; nil skips
 	FrameworkChangeService FrameworkChangeService // required: nil makes every check an error
+	EventSink              EventSink              // S07 EventLogService; progress events (feature 012)
+	EventRunID             func() string          // run id of progress events; nil skips them
 }
 
 // LedgerRule is one recognised clause of a ledger assertion.

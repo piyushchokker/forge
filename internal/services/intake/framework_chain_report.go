@@ -68,7 +68,7 @@ func (service *frameworkChangeService) loadSavedChecks() ([]types.FrameworkCheck
 	if service.intake.dependencies.EventRepository == nil {
 		return checks, nil
 	}
-	events, err := service.intake.dependencies.EventRepository.ListReadableEvents()
+	events, _, err := service.intake.dependencies.EventRepository.ListReadableEvents()
 	if err != nil {
 		return nil, sharederrors.NewErrLoadingEvents(err)
 	}
