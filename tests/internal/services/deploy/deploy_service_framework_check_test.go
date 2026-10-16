@@ -208,7 +208,7 @@ func signTestIntentForLanggraph(t *testing.T, fixture *deployServiceFixture) {
 	fixture.specService.spec.Target = intent.Target
 }
 
-// D43: a run hands the framework of the deployment record to the check, so the three frameworks are compared.
+// A run is checked once at its start, without a person, before it runs anything.
 func TestARunIsCheckedWithTheDeployedFramework(t *testing.T) {
 	for _, scheduled := range []bool{true, false} {
 		fixture := deployDueFixture(t)
@@ -221,8 +221,8 @@ func TestARunIsCheckedWithTheDeployedFramework(t *testing.T) {
 		_, err := fixture.build().StartRun(context.Background(), scheduled)
 
 		requireFrameworkMismatch(t, err, changeService)
-		if !reflect.DeepEqual(changeService.DeployedFrameworks, []string{"langgraph"}) {
-			t.Errorf("scheduled %v: checked %v, want langgraph once", scheduled, changeService.DeployedFrameworks)
+		if !reflect.DeepEqual(changeService.GuardCalls, []string{"run start"}) {
+			t.Errorf("scheduled %v: guard calls = %v, want one run start check", scheduled, changeService.GuardCalls)
 		}
 	}
 }
@@ -329,8 +329,10 @@ func TestRestoreDeploysTheFrameworkThatRanBefore(t *testing.T) {
 			fixture.processRunner.paths["python3"] = deployTestPythonPath
 			fixture.intentService.intent.Target = &sharedmodels.ProductTarget{Framework: "crewai", Hosting: sharedmodels.HostingThisComputer}
 
-			deployment, err := fixture.build().RestoreDeployment(context.Background(), deploymodels.DeployTargetLocalCron, testCase.framework)
+			restored, err := fixture.build().RestoreDeployment(context.Background(),
+				types.RestoreDeploymentRequest{Target: deploymodels.DeployTargetLocalCron, Framework: testCase.framework, PythonPath: deployTestPythonPath})
 
+			deployment := restored.Deployment
 			if err != nil || deployment.Framework != testCase.wantSaved || fixture.savedDeployment(t).Framework != testCase.wantSaved {
 				t.Errorf("deployment = %+v, err = %v; want framework %q", deployment, err, testCase.wantSaved)
 			}
