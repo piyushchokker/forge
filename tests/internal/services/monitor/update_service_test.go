@@ -500,7 +500,7 @@ func TestUpdateRecordLoadFailureReturnsLoadingError(t *testing.T) {
 			return err
 		}},
 		{name: "reinstall", run: func(kit *updateTestKit, UpdateService types.UpdateService) error {
-			_, err := UpdateService.ReinstallLiveVersion(kit.ctx)
+			_, err := UpdateService.ReinstallLiveVersion(kit.ctx, kit.prompter)
 			return err
 		}},
 	}
@@ -686,11 +686,14 @@ func TestUpdateRunsArchitectInNewSessionWithDataBlocks(t *testing.T) {
 		if request.ResumeSessionID != "" || len(request.WriteAllowlist) != 0 {
 			t.Errorf("expected a new session and no write allowlist, got %q and %v", request.ResumeSessionID, request.WriteAllowlist)
 		}
-		if request.SystemPrompt != updateTestSystemPrompt || request.Model != profile.Model || request.MaxTurns != profile.MaxTurns || request.TokenBudget != profile.TokenBudget {
-			t.Errorf("expected the architect profile's prompt, model, turns and budget, got %+v", request)
+		if request.SystemPrompt != updateTestSystemPrompt || request.Model != profile.Model || request.MaxTurns != 5 || request.TokenBudget != profile.TokenBudget {
+			t.Errorf("expected the architect profile's prompt, model, 5 max turns (3 rounds + 2) and budget, got %+v", request)
 		}
-		if strings.Join(request.AllowedTools, ",") != strings.Join(profile.AllowedTools, ",") {
-			t.Errorf("expected the profile's tools %v, got %v", profile.AllowedTools, request.AllowedTools)
+		if len(request.AllowedTools) != 0 {
+			t.Errorf("expected the design task to have no tools, got %v", request.AllowedTools)
+		}
+		if request.ToolBudget == nil {
+			t.Errorf("expected a tool budget on the architect request")
 		}
 		if !updateTestContains(kit.profileService.askedNames, sharedmodels.ProfileArchitect) {
 			t.Errorf("expected the architect profile loaded, got %v", kit.profileService.askedNames)
@@ -2444,7 +2447,7 @@ func TestReinstallLiveVersionRefusesOrDoesNothing(t *testing.T) {
 			kit.forgeStore.resetTracking()
 			kit.projectStore.resetTracking()
 
-			result, err := kit.service(t).ReinstallLiveVersion(kit.ctx)
+			result, err := kit.service(t).ReinstallLiveVersion(kit.ctx, kit.prompter)
 
 			if testCase.wantStatus != "" {
 				if err != nil || result.Status != testCase.wantStatus {
@@ -2469,7 +2472,7 @@ func TestReinstallLiveVersionRestoresStoredFilesAndRebuilds(t *testing.T) {
 	storedSpecText := kit.seedRolledBackVersion(t, "")
 	storedHash := updateTestSpecHashOfText(t, storedSpecText)
 
-	result, err := kit.service(t).ReinstallLiveVersion(kit.ctx)
+	result, err := kit.service(t).ReinstallLiveVersion(kit.ctx, kit.prompter)
 
 	if err != nil || result.Status != monitormodels.UpdateStatusReinstalled || result.CandidateVersion != updateTestRolledBackVersion {
 		t.Fatalf("expected v1.1.0 reinstalled, got %+v and %v", result, err)
@@ -2503,7 +2506,7 @@ func TestReinstallLiveVersionRestoresStoredFilesAndRebuilds(t *testing.T) {
 		t.Errorf("expected audit update_reinstalled, got %v", kit.livePhase.auditKinds())
 	}
 
-	secondResult, secondErr := kit.service(t).ReinstallLiveVersion(kit.ctx)
+	secondResult, secondErr := kit.service(t).ReinstallLiveVersion(kit.ctx, kit.prompter)
 
 	if secondErr != nil || secondResult.Status != monitormodels.UpdateStatusUpToDate {
 		t.Errorf("expected the second reinstall to be up_to_date, got %+v and %v", secondResult, secondErr)
@@ -2590,7 +2593,7 @@ func TestReinstallLiveVersionFailuresLeaveLiveUntouched(t *testing.T) {
 			}
 			before := kit.liveSnapshot(t)
 
-			_, err := kit.service(t).ReinstallLiveVersion(kit.ctx)
+			_, err := kit.service(t).ReinstallLiveVersion(kit.ctx, kit.prompter)
 
 			testCase.check(t, err)
 			kit.assertFailedHistory(t, "")
@@ -2608,7 +2611,7 @@ func TestReinstallLiveVersionFailuresLeaveLiveUntouched(t *testing.T) {
 		deployError := errors.New("crontab locked")
 		kit.deployService.deployErrors = []error{deployError}
 
-		_, err := kit.service(t).ReinstallLiveVersion(kit.ctx)
+		_, err := kit.service(t).ReinstallLiveVersion(kit.ctx, kit.prompter)
 
 		var installFailed *monitorerrors.ErrUpdateInstallFailed
 		if !errors.As(err, &installFailed) || !errors.Is(err, deployError) {
