@@ -48,7 +48,7 @@ Required fields are **bold**. Raw JSON fields (`output_schema_json`, `structured
 
 | method | direction | params | result |
 |---|---|---|---|
-| `sidecar.hello` | Forge → sidecar | **forge_version**, **protocol_version** | **protocol_version**, **language** (`typescript`\|`python`), **sdk_version**, **capabilities** (string array), unavailable? {code: `sdk_not_installed`\|`sdk_incomplete`} |
+| `sidecar.hello` | Forge → sidecar | **forge_version**, **protocol_version** | **protocol_version**, **language** (`typescript`\|`python`), **sdk_version**, **capabilities** (string array) |
 | `agent.run` | Forge → sidecar | **run_id**, **phase**, **profile_name**, system_prompt, **prompt**, **model**, allowed_tools, write_allowlist, max_turns, token_budget, output_schema_json, resume_session_id, working_directory | **session_id**, final_text, structured_output_json, **usage** {model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, session_models?, reported_cost?, helper_calls?, has_unreadable_helper_calls?, over_budget_tokens?}, **stop_reason** (`completed`\|`max_turns`\|`budget`\|`aborted`\|`error`) |
 | `agent.fork` | Forge → sidecar | **session_id**, working_directory | **session_id** |
 | `agent.abort` | Forge → sidecar | **run_id** | **aborted** (bool), usage (as in `agent.run`) |
@@ -108,11 +108,6 @@ Example `agent.event` line:
 {"jsonrpc":"2.0","method":"agent.event","params":{"run_id":"run-20261128T090000-a1b2c3","event":{"at":"2026-11-28T09:00:01Z","run_id":"run-20261128T090000-a1b2c3","type":"assistant_text","data":{"text":"Reading the spec."}}}}
 ```
 
-A text of an `assistant_text` or `tool_result` event is cut to 8 192 characters plus `…[truncated]` in `text`.
-When it was cut, the same event also carries `full_text` with the whole text, once, up to 256 KiB of UTF-8 (the
-largest text that still fits in one protocol line of 8 MiB even when every byte is escaped). Above that limit the
-sidecar sends `text_too_long: true` instead of `full_text`; Forge then saves no full text and keeps the cut `text`.
-
 ## 3. Error codes (`error_codes.json`)
 
 | code | name | Go error (`internal/apperrors/sidecar_errors.go`) | exit |
@@ -145,12 +140,7 @@ sidecar sends `text_too_long: true` instead of `full_text`; Forge then saves no 
 }
 ```
 
-- `unavailable` (optional, S11): when a helper has no agent capabilities it says why with a code only, never local path or
-  error text: `{"code": "sdk_not_installed"}` when the SDK package is missing, or `{"code": "sdk_incomplete"}` when
-  it loaded partially. A hello result without the field still works; Forge treats it as "reason unknown".
 - `requires_capabilities`: a host skips (and reports by name) a transcript whose methods it does not announce.
-- `sdk_unavailable` (optional, S11): names an unavailable code (`sdk_not_installed` or `sdk_incomplete`); a host
-  replays the transcript as if the SDK did not load with that code. Used by the hello reason cases 12 and 13.
 - `fake_core` is a language-neutral script each host turns into its stubbed SDK:
   - `model_calls`: `{id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd}` items, streamed
     before the events as the SDK's `message_start` and `message_delta`;
@@ -183,5 +173,3 @@ sidecar sends `text_too_long: true` instead of `full_text`; Forge then saves no 
 | `09_agent_run_session_models.json` | `usage` carries the session totals per model, with the web searches |
 | `10_agent_abort_usage.json` | `agent.abort` and the aborted run both answer with the tokens and the cost counted so far |
 | `11_agent_run_reported_cost.json` | `usage` carries the cost the provider named in its answers |
-| `12_hello_sdk_not_installed.json` | hello carries `unavailable.code` `sdk_not_installed` when the SDK package is missing |
-| `13_hello_sdk_incomplete.json` | hello carries `unavailable.code` `sdk_incomplete` when the SDK package is incomplete |

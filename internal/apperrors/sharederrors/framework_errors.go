@@ -61,8 +61,6 @@ func FrameworkFixedMessage(framework string, known []string) string {
 type ErrFrameworkMismatch struct {
 	SignedFramework string
 	ConfigFramework string
-	// Stage is the stage that stopped; "" when the check did not run for a stage.
-	Stage string
 }
 
 // NewErrFrameworkMismatch creates an ErrFrameworkMismatch.
@@ -71,7 +69,7 @@ func NewErrFrameworkMismatch(signedFramework string, configFramework string) err
 }
 
 func (e *ErrFrameworkMismatch) Error() string {
-	return stoppedStageText(e.Stage) + fmt.Sprintf("the signed contract is for %s, but \"framework\" in .forge/config.json is %s; nothing was changed. "+
+	return fmt.Sprintf("the signed contract is for %s, but \"framework\" in .forge/config.json is %s; nothing was changed. "+
 		"Run forge and sign again for %s, or set it back to %s",
 		e.SignedFramework, e.ConfigFramework, e.ConfigFramework, e.SignedFramework)
 }
@@ -164,8 +162,6 @@ func (e *ErrSigningFrameworkDiffers) ErrorCode() string { return frameworkMismat
 type ErrSpecTargetMismatch struct {
 	SpecTarget   *sharedmodels.ProductTarget
 	SignedTarget *sharedmodels.ProductTarget
-	// Stage is the stage that stopped; "" when the check did not run for a stage.
-	Stage string
 }
 
 // NewErrSpecTargetMismatch creates an ErrSpecTargetMismatch.
@@ -175,10 +171,10 @@ func NewErrSpecTargetMismatch(specTarget *sharedmodels.ProductTarget, signedTarg
 
 func (e *ErrSpecTargetMismatch) Error() string {
 	if e.SpecTarget == nil {
-		return stoppedStageText(e.Stage) + fmt.Sprintf(".forge/spec.yaml names no framework, but the signed contract is for %s; nothing was changed. "+
+		return fmt.Sprintf(".forge/spec.yaml names no framework, but the signed contract is for %s; nothing was changed. "+
 			"Run the design again", productTargetText(e.SignedTarget))
 	}
-	return stoppedStageText(e.Stage) + fmt.Sprintf(".forge/spec.yaml is for %s, but the signed contract is for %s; nothing was changed. "+
+	return fmt.Sprintf(".forge/spec.yaml is for %s, but the signed contract is for %s; nothing was changed. "+
 		"Set the target in .forge/spec.yaml back, or run the design again",
 		productTargetText(e.SpecTarget), productTargetText(e.SignedTarget))
 }
@@ -196,35 +192,4 @@ func productTargetText(target *sharedmodels.ProductTarget) string {
 		text += fmt.Sprintf(", version %q", target.Version)
 	}
 	return text
-}
-
-// ErrFrameworkVersionMissing means the version list inside the forge binary has no entry for a framework, or cannot be
-// read. Only a broken build of Forge has that.
-type ErrFrameworkVersionMissing struct {
-	Framework string // "" when the whole list cannot be read
-	Cause     error  // nil when only the entry is missing
-}
-
-// NewErrFrameworkVersionMissing creates an ErrFrameworkVersionMissing.
-func NewErrFrameworkVersionMissing(framework string, cause error) error {
-	return &ErrFrameworkVersionMissing{Framework: framework, Cause: cause}
-}
-
-func (e *ErrFrameworkVersionMissing) Error() string {
-	if e.Cause != nil {
-		return fmt.Sprintf("the list of framework versions inside Forge cannot be read: %v", e.Cause)
-	}
-	return fmt.Sprintf("the list of framework versions inside Forge has no entry for %q", e.Framework)
-}
-
-func (e *ErrFrameworkVersionMissing) Unwrap() error     { return e.Cause }
-func (e *ErrFrameworkVersionMissing) ExitCode() int     { return ExitCodeInternalError }
-func (e *ErrFrameworkVersionMissing) ErrorCode() string { return "framework_version_missing" }
-
-// stoppedStageText is "verify stopped: ", or "" when no stage is known.
-func stoppedStageText(stage string) string {
-	if stage == "" {
-		return ""
-	}
-	return stage + " stopped: "
 }

@@ -142,11 +142,8 @@ func TestRunIntakeProposalCallUsesInterviewerProfileAndDataBlock(t *testing.T) {
 	if request.AllowedTools == nil || len(request.AllowedTools) != 0 || request.WriteAllowlist == nil || len(request.WriteAllowlist) != 0 {
 		t.Errorf("expected non-nil empty tools and allowlist, got %#v %#v", request.AllowedTools, request.WriteAllowlist)
 	}
-	if request.MaxTurns != 4 || request.TokenBudget != 100000 || request.WorkingDirectory != intakeTestWorkingDirectory {
+	if request.MaxTurns != 20 || request.TokenBudget != 100000 || request.WorkingDirectory != intakeTestWorkingDirectory {
 		t.Errorf("unexpected turns, budget or directory: %d %d %q", request.MaxTurns, request.TokenBudget, request.WorkingDirectory)
-	}
-	if request.ToolBudget == nil {
-		t.Errorf("expected a tool budget on the interviewer request")
 	}
 	if !bytes.Equal(request.OutputSchemaJSON, assets.IntakeQuestionsSchemaJSON) {
 		t.Errorf("expected the intake_questions schema bytes")
@@ -401,21 +398,16 @@ func TestRunIntakeEmitsQuestionAndAnswerEvents(t *testing.T) {
 	if len(asked) == 0 {
 		t.Fatalf("expected questions to be asked")
 	}
-	// The two interviewer calls (propose questions, draft criteria) send one model_call each (S08-018, D94).
-	modelCalls, questionEvents := testutil.SplitModelCalls(t, harness.sink.Events)
-	if len(modelCalls) != 2 {
-		t.Fatalf("expected 2 model_call events, got %+v", modelCalls)
+	if len(harness.sink.Events) != 2*len(asked) {
+		t.Fatalf("expected %d events, got %d", 2*len(asked), len(harness.sink.Events))
 	}
-	if len(questionEvents) != 2*len(asked) {
-		t.Fatalf("expected %d events, got %d", 2*len(asked), len(questionEvents))
-	}
-	runID := questionEvents[0].RunID
+	runID := harness.sink.Events[0].RunID
 	if !regexp.MustCompile(intakeTestRunIDPattern).MatchString(runID) {
 		t.Errorf("expected a contract run id, got %q", runID)
 	}
 	for index, question := range asked {
-		questionEvent := questionEvents[2*index]
-		answerEvent := questionEvents[2*index+1]
+		questionEvent := harness.sink.Events[2*index]
+		answerEvent := harness.sink.Events[2*index+1]
 		if questionEvent.Type != eventadapters.EventTypeQuestion || answerEvent.Type != eventadapters.EventTypeAnswer {
 			t.Fatalf("event pair %d: expected question then answer, got %q %q", index, questionEvent.Type, answerEvent.Type)
 		}
@@ -524,7 +516,7 @@ func TestRunIntakeReturnsPrompterAndSinkErrorsUnchanged(t *testing.T) {
 
 	t.Run("event sink error", func(t *testing.T) {
 		harness := newTestIntakeService(t, intakeTestOptions{})
-		harness.sink.FailOnCall = 2 // the first question; call 1 is the model_call of the proposal
+		harness.sink.FailOnCall = 1
 
 		_, err := harness.runIntake(intakeTestRequest())
 

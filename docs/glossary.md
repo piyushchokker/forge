@@ -10,13 +10,8 @@ The `domain-model` skill keeps this file up to date.
 | **Intent Contract** | `intent.yaml`: what the user wants, signed off by the user. Every success criterion is testable. | the PRD of a Forge *feature* |
 | **Fixed framework** | `framework` in `.forge/config.json`: the framework picked at the first login. Login and chat cannot change it; the user edits the file. | the product target, which is the signed copy |
 | **Product target** | `target` in `intent.yaml`: what Forge hands over (framework, version, hosting). Forge writes it when the contract is signed; every later file copies it. | Compile target (code in `compile-target/`); the target of `forge deploy` |
-| **Product environment** | `exports/<framework>/.venv`: the Python and the pinned packages a python, crewai or langgraph product runs on. Forge makes it after one recorded yes (ADR 0010). | the user's own Python; the `.env` file with secrets |
-| **Built, not run** | `built_not_run`: the product was built and loads, but its Python cannot import the framework or a package at the pinned version, so it never ran. The build exits with 7 and stays open: no `build_compiled` gate. It is never reported as done. | a failed build |
-| **Framework check** | The fixed check at the start and the end of every stage that config, design and product are for the signed framework. Saved as a `framework_check` event. | Lint rule; Guard |
-| **Framework evidence** | What one file or folder says about its framework. No evidence is a failed check, never a pass. | the evidence of a lint rule |
 | **Workflow Spec** | `spec.yaml`: a typed DAG of nodes, the source of truth for building a workflow. | a feature *spec* (`docs/features/*/specs/`) |
 | **Gate** | A point where work stops until a human approves or a check passes. Named gates: `intent_signed`, `gaps_acknowledged`, `variant_picked`, `build_compiled`, `verify_thresholds`, `simulation_accepted`, `canary_slo`. | Guard; Tool-call gate; Effect gate |
-| **Event** | One line of `.forge/events.jsonl`: one thing that happened, with its number (`seq`), phase and time. Only `EventLogService` writes it. | a log line on stderr; a line of `forge exec --json` |
 | **Guard** | A service method that enforces one business rule, such as `guardProjectDoesNotExist`. | input validation |
 | **Feature** | A unit of work on *this* repo, documented in `docs/features/<NNN>-<slug>/`. | a Forge workflow |
 | **Feature spec (Sxx)** | One buildable task of a feature, with requirements, contracts and a test plan. | Workflow Spec |
@@ -25,7 +20,7 @@ The `domain-model` skill keeps this file up to date.
 | **Tier** | How much review a spec gets: `light`, `standard` or `deep`. | — |
 | **Stale** | A phase that passed before an earlier phase was re-run. It must run again. | blocked |
 | **Success criterion** | `SC1…` in the Intent Contract; a testable statement checked by a named check type. | a lint rule |
-| **Claim** | `C1…` in `research/claims.jsonl`: one cited `fact` with its source quote and optional project `meaning`. Status `verified`, `quote_checked` (non-load-bearing quote found without the judge), `single_source`, `rejected` or `unverified`. Only verified claims, plus non-load-bearing `quote_checked` claims as weaker evidence, shape the reference workflow. | an assumption |
+| **Claim** | `C1…` in `research/claims.jsonl`: one cited fact with its source quote. Only verified claims shape the reference workflow. | an assumption |
 | **Reference workflow** | `research/reference.json`: the good-practice version of the process built from verified claims. | Workflow Spec |
 | **Gap** | `G1…` in `research/gaps.json`: a difference between the reference workflow and the request. The user adopts, rejects or defers it. | a lint finding |
 | **Variant** | One of 2–3 alternative Workflow Specs `a`, `b`, `c` under `variants/<id>/`, each from a forked session. | an A/B comparison of Forge binaries |

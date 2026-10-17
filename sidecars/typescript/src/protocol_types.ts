@@ -4,14 +4,8 @@
 // HelloParams are the params of sidecar.hello.
 export type HelloParams = { forge_version: string; protocol_version: number };
 
-// HelloResult is the answer to sidecar.hello. unavailable is present when the helper has no agent capabilities.
-export type HelloResult = {
-  protocol_version: 1;
-  language: "typescript";
-  sdk_version: string;
-  capabilities: string[];
-  unavailable?: { code: "sdk_not_installed" | "sdk_incomplete" };
-};
+// HelloResult is the answer to sidecar.hello.
+export type HelloResult = { protocol_version: 1; language: "typescript"; sdk_version: string; capabilities: string[] };
 
 // AgentRunParams are the validated params of agent.run (spec §4.4).
 export type AgentRunParams = {
@@ -90,12 +84,10 @@ export type AgentRunResult = {
   structured_output_json?: unknown;
   usage: Usage;
   stop_reason: StopReason;
-  // How many turns the agent took; 0 when the SDK's number is unusable. Left out for a run that ended without a result.
-  num_turns?: number;
 };
 
 // ForgeEvent is one event of a run, sent to Forge inside an agent.event notification.
-export type ForgeEvent = { at: string; run_id: string; type: string; data: Record<string, unknown>; schema_version: 2 };
+export type ForgeEvent = { at: string; run_id: string; type: string; data: Record<string, unknown>; schema_version: 1 };
 
 // ToolCallRequestParams are the params of the gate.decide_tool_call request the host sends to Forge.
 export type ToolCallRequestParams = { run_id: string; phase: string; profile_name: string; tool_name: string; input_json: unknown };

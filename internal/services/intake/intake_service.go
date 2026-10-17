@@ -136,7 +136,6 @@ func (service *intakeService) RunIntake(ctx context.Context, request requests.In
 	if err != nil {
 		return nil, err
 	}
-	intent.DeepResearch = shared.DeepResearchRequested(goal) && prompteradapters.AsksPerson(prompter)
 	// 8. Interview the user, round by round (with --use-defaults, every default is taken first), then take the
 	//    default of every slot the interview left open.
 	if err := service.interviewAndAssumeDefaults(ctx, intent, recipe, request.UseDefaults, prompter, progress); err != nil {
@@ -831,8 +830,7 @@ func (service *intakeService) runInterviewerCall(ctx context.Context, task strin
 	request := service.buildInterviewerRequest(profile, systemPrompt, prompt, schemaJSON, runIdentifier, tokensLeft)
 	callContext, cancelCall := context.WithTimeout(ctx, service.interviewerCallTimeout())
 	defer cancelCall()
-	result, runError := shared.RunHelperModel(callContext, service.dependencies.CoreAdapter, request, types.ModelRoleInterviewer,
-		service.dependencies.EventSink, service.currentTime)
+	result, runError := service.dependencies.CoreAdapter.Run(callContext, request, service.dependencies.EventSink)
 	progress.tokensUsed += result.Usage.InputTokens + result.Usage.OutputTokens
 	if err := isIntakeCancelled(ctx); err != nil {
 		return nil, false, err
@@ -847,7 +845,7 @@ func (service *intakeService) runInterviewerCall(ctx context.Context, task strin
 
 // buildInterviewerRequest fills the agent run request from the interviewer profile (spec S29 §4.5).
 func (service *intakeService) buildInterviewerRequest(profile *sharedmodels.AgentProfile, systemPrompt string, prompt string, schemaJSON []byte, runIdentifier string, tokensLeft int) types.AgentRunRequest {
-	request := types.AgentRunRequest{
+	return types.AgentRunRequest{
 		RunID:            runIdentifier,
 		ProfileName:      sharedmodels.ProfileInterviewer,
 		SystemPrompt:     systemPrompt,
@@ -860,10 +858,6 @@ func (service *intakeService) buildInterviewerRequest(profile *sharedmodels.Agen
 		OutputSchemaJSON: schemaJSON,
 		WorkingDirectory: service.settings.WorkingDirectory,
 	}
-	shared.ApplyTaskPolicy(&request, shared.TaskPolicyOptions{
-		Task: shared.TaskQuestions, Role: sharedmodels.ProfileInterviewer, Profile: *profile,
-	})
-	return request
 }
 
 // interviewerCallTimeout is the configured time limit per call, or the 120 s default.
@@ -1373,22 +1367,16 @@ func (service *intakeService) loadIntakeRecipe(intent *intakemodels.IntentContra
 	return service.dependencies.RecipeService.GetRecipe(intent.RecipeID)
 }
 
-// makeSureIntakeIsRunning starts intake, or goes on with it when the draft was written in this or an earlier process.
-func (service *intakeService) makeSureIntakeIsRunning() error {
+// passIntentSignedGate starts intake when it is not running, records the approved gate and completes the phase.
+func (service *intakeService) passIntentSignedGate(contentHash string) error {
 	state, err := service.dependencies.PhaseService.CurrentState()
 	if err != nil {
 		return err
 	}
-	if state.Phases[sharedmodels.PhaseIntake].Status == sharedmodels.PhaseStatusRunning {
-		return service.dependencies.PhaseService.ContinuePhase(sharedmodels.PhaseIntake)
-	}
-	return service.dependencies.PhaseService.StartPhase(sharedmodels.PhaseIntake)
-}
-
-// passIntentSignedGate makes sure intake runs, records the approved gate and completes the phase.
-func (service *intakeService) passIntentSignedGate(contentHash string) error {
-	if err := service.makeSureIntakeIsRunning(); err != nil {
-		return err
+	if state.Phases[sharedmodels.PhaseIntake].Status != sharedmodels.PhaseStatusRunning {
+		if err := service.dependencies.PhaseService.StartPhase(sharedmodels.PhaseIntake); err != nil {
+			return err
+		}
 	}
 	gate := sharedmodels.GateRecord{
 		Gate:      sharedmodels.GateIntentSigned,

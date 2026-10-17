@@ -9,7 +9,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"harness_cli/internal/apperrors/sharederrors"
-	"harness_cli/internal/cli/sharedcommands"
 	"harness_cli/internal/commands"
 	"harness_cli/internal/models/intakemodels"
 	"harness_cli/internal/models/sharedmodels"
@@ -62,23 +61,9 @@ func (model *SessionModel) handleQuestionKey(key tea.KeyMsg) tea.Cmd {
 		return nextCommand
 	}
 	model.Print(model.styles.dim.Render(resultIndent + model.Question.summary(reply.Answer)))
-	question := model.Question.question
-	replyChannel := model.Question.reply
+	model.Question.reply <- *reply
 	model.Question = nil
-	if question.ID == setupRepairQuestionID {
-		if isConfirmYes(reply.Answer) {
-			return model.startSetupRepair()
-		}
-		model.Print(renderNotice(model.styles, "No changes made."))
-		return nil
-	}
-	replyChannel <- *reply
 	return nil
-}
-
-// isConfirmYes reports whether the answer to a confirm question is yes.
-func isConfirmYes(answer sharedmodels.Answer) bool {
-	return len(answer.Values) == 1 && answer.Values[0] == sharedmodels.ConfirmAnswerYes
 }
 
 // handleControlC interrupts a running turn, clears typed text, or leaves when pressed twice.
@@ -120,19 +105,6 @@ func (model *SessionModel) interruptTurn() {
 	}
 }
 
-// WaitForInterruptedTurn cancels a turn that still runs after the screen closed and waits until it ended, at most for
-// the limit. A tool then has the time to write how its phase ended to the event log.
-func (model *SessionModel) WaitForInterruptedTurn(limit time.Duration) {
-	if !model.Busy || model.turnEnded == nil {
-		return
-	}
-	model.interruptTurn()
-	select {
-	case <-model.turnEnded:
-	case <-time.After(limit):
-	}
-}
-
 // recallHistory puts an earlier prompt in the box.
 func (model *SessionModel) recallHistory(direction string) {
 	if len(model.History) == 0 {
@@ -168,10 +140,6 @@ func (model *SessionModel) submitPrompt() tea.Cmd {
 		return model.runSlashCommand(prompt)
 	}
 	model.Print(renderUserPrompt(model.styles, prompt, model.width))
-	if model.Dependencies.SetupCheckService != nil && !model.SetupReady {
-		model.Print(renderNotice(model.styles, sharedcommands.FormatSetupCheck(model.SetupItems)))
-		return nil
-	}
 	if !model.LoggedIn {
 		model.Print(renderErrorLine(model.styles, "Not logged in. Type /login to save your OpenRouter API key."))
 		return nil
@@ -182,16 +150,14 @@ func (model *SessionModel) submitPrompt() tea.Cmd {
 // startTurn runs one agent turn on its own goroutine (a Bubble Tea command) and starts the spinner.
 func (model *SessionModel) startTurn(prompt string) tea.Cmd {
 	turnContext, cancel := model.Dependencies.NewTurnContext()
-	model.beginWork()
+	model.Busy = true
+	model.turnStartedAt = time.Now()
 	model.CancelTurn = cancel
 	agentService := model.Dependencies.AgentService
 	session := model.Session
 	prompter := NewScreenPrompter(turnContext, model.Sender)
 	observer := ScreenObserver{Sender: model.Sender}
-	turnEnded := make(chan struct{})
-	model.turnEnded = turnEnded
 	runTurn := func() tea.Msg {
-		defer close(turnEnded)
 		err := agentService.RunTurn(turnContext, session, prompt, prompter, observer)
 		return types.TurnFinishedMessage{Err: err}
 	}
@@ -235,13 +201,8 @@ func (model *SessionModel) PrintError(message string) {
 // SessionState returns the conversation the screen is showing.
 func (model *SessionModel) SessionState() *types.Session { return model.Session }
 
-// SessionUsage returns what the session used so far, with the Codex calls of its phases.
-func (model *SessionModel) SessionUsage() types.SessionUsage {
-	usage := model.Usage
-	usage.CodexCalls = model.codexCalls
-	usage.CodexTokens = model.codexTokens
-	return usage
-}
+// SessionUsage returns what the session used so far.
+func (model *SessionModel) SessionUsage() types.SessionUsage { return model.Usage }
 
 // IsLoggedIn reports whether the project has an OpenRouter key.
 func (model *SessionModel) IsLoggedIn() bool { return model.LoggedIn }
@@ -269,7 +230,8 @@ func (model *SessionModel) OpenLogin() { model.openLoginInput() }
 // BeginCompaction starts the compaction the /compact command validated.
 func (model *SessionModel) BeginCompaction(request requests.CompactConversationRequest) tea.Cmd {
 	compactionContext, cancel := model.Dependencies.NewTurnContext()
-	model.beginWork()
+	model.Busy = true
+	model.turnStartedAt = time.Now()
 	model.CancelTurn = cancel
 	model.Print(renderNotice(model.styles, "Compacting the conversation… (esc to stop)"))
 	agentService := model.Dependencies.AgentService
@@ -285,8 +247,6 @@ func (model *SessionModel) BeginCompaction(request requests.CompactConversationR
 func (model *SessionModel) clearConversation() {
 	model.Session = model.Dependencies.AgentService.NewSession(model.Session.Model)
 	model.Usage = types.SessionUsage{}
-	model.usageKnown = false
-	model.codexCalls, model.codexTokens = 0, 0
 	model.Print(renderNotice(model.styles, "Started a new conversation. The project's files are unchanged."))
 }
 
@@ -406,9 +366,6 @@ func (model *SessionModel) saveLogin(apiKey string, modelID string, framework st
 	}
 }
 
-// loginKeyPurposeLine explains what the saved OpenRouter key is for.
-const loginKeyPurposeLine = "Forge uses this key for its own work and for the AI steps of your workflow."
-
 // handleLoginFinished reports the login, with the saved framework, and switches the session to the saved model.
 func (model *SessionModel) handleLoginFinished(message types.LoginFinishedMessage) tea.Cmd {
 	if message.Err != nil {
@@ -433,13 +390,9 @@ func (model *SessionModel) handleLoginFinished(message types.LoginFinishedMessag
 	}
 	model.Print(model.styles.bulletDone.Render(glyphBullet) + " Logged in to OpenRouter with key " + message.MaskedKey +
 		" · model " + SanitizeScreenText(loggedInModel) + frameworkText)
-	model.Print(renderNotice(model.styles, loginKeyPurposeLine))
 	if message.WasFrameworkFixed {
 		fixedFramework, _ := model.Dependencies.LoginService.FixedFramework()
 		model.Print(renderNotice(model.styles, sharederrors.FrameworkFixedMessage(fixedFramework, intakemodels.FrameworkOptions())))
-	}
-	if model.Dependencies.SetupCheckService != nil {
-		model.RunSetupCheck()
 	}
 	return nil
 }

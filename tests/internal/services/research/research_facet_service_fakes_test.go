@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -257,19 +256,6 @@ func (phase *fakeResearchPhaseService) AddBuildCost(float64, bool) error {
 func (phase *fakeResearchPhaseService) AddUnknownCostTokens(int) error {
 	return errors.New("research facets never add unknown cost tokens (D04)")
 }
-
-// AddCodexUsage is the same for one Codex call.
-func (phase *fakeResearchPhaseService) AddCodexUsage(int) error {
-	return errors.New("research facets never add codex usage (D04)")
-}
-
-// ContinuePhase changes nothing, like the real one.
-func (*fakeResearchPhaseService) ContinuePhase(sharedmodels.ProjectPhase) error { return nil }
-
-// CancelPhase is the same as BlockPhase: both stop the phase with a reason.
-func (phase *fakeResearchPhaseService) CancelPhase(phaseToCancel sharedmodels.ProjectPhase, reason string) error {
-	return phase.BlockPhase(phaseToCancel, reason)
-}
 func (phase *fakeResearchPhaseService) AppendAudit(sharedmodels.AuditEntry) error {
 	return errors.New("research facets never append audit entries")
 }
@@ -350,14 +336,11 @@ func (profiles *fakeResearcherProfileService) GetToolCatalog() (*sharedmodels.To
 }
 
 // recordingFacetSink keeps every forwarded event. When failOnCall > 0 that call (1-based) returns failError
-// and saves a snapshot of facets.json. A progress event is kept but not counted for failOnCall: parallel workers send
-// them in any order, and losing one never stops research (D91 point 5).
+// and saves a snapshot of facets.json, to prove the progress was saved before forwarding.
 type recordingFacetSink struct {
-	mutex                   sync.Mutex // research workers emit from several goroutines since feature 012
 	events                  []types.Event
 	failOnCall              int
 	failError               error
-	progressError           error // when set, every progress event fails with it
 	calls                   int
 	progressStore           types.FileStore
 	progressAtFailure       *researchmodels.FacetProgress
@@ -366,26 +349,12 @@ type recordingFacetSink struct {
 
 // Emit keeps the event, or fails on the configured call.
 func (sink *recordingFacetSink) Emit(event types.Event) error {
-	sink.mutex.Lock()
-	defer sink.mutex.Unlock()
-	if event.Type == eventadapters.EventTypeProgress {
-		return sink.keepProgressEvent(event)
-	}
 	sink.calls++
 	if sink.failOnCall > 0 && sink.calls == sink.failOnCall {
 		if sink.progressStore != nil {
 			sink.progressAtFailure, sink.progressAtFailureReadIn = researchFacetReadProgress(sink.progressStore)
 		}
 		return sink.failError
-	}
-	sink.events = append(sink.events, event)
-	return nil
-}
-
-// keepProgressEvent keeps a progress event, or fails when progressError is set. The caller holds the mutex.
-func (sink *recordingFacetSink) keepProgressEvent(event types.Event) error {
-	if sink.progressError != nil {
-		return sink.progressError
 	}
 	sink.events = append(sink.events, event)
 	return nil
@@ -495,7 +464,6 @@ type researchFacetTestFixture struct {
 	memoryStore   *storage.MemoryFileStore
 	fileStore     types.FileStore // the store the service uses; tests may wrap memoryStore
 	core          *fakeFacetCore
-	coreOverride  types.CoreAdapter
 	phase         *fakeResearchPhaseService
 	intentService *fakeResearchIntentService
 	profiles      *fakeResearcherProfileService
@@ -530,15 +498,11 @@ func newResearchFacetTestFixture() *researchFacetTestFixture {
 
 // service builds the real ResearchFacetService with real repositories on the fixture's store.
 func (fixture *researchFacetTestFixture) service() types.ResearchFacetService {
-	coreAdapter := types.CoreAdapter(fixture.core)
-	if fixture.coreOverride != nil {
-		coreAdapter = fixture.coreOverride
-	}
 	dependencies := types.ResearchFacetDependencies{
 		PhaseService:            fixture.phase,
 		IntentService:           fixture.intentService,
 		ProfileService:          fixture.profiles,
-		CoreAdapter:             coreAdapter,
+		CoreAdapter:             fixture.core,
 		EventSink:               fixture.sink,
 		ResearchRepository:      researchrepositories.NewResearchRepository(fixture.fileStore),
 		FacetProgressRepository: researchrepositories.NewFacetProgressRepository(fixture.fileStore),
@@ -589,8 +553,7 @@ type facetTestOutput struct {
 }
 
 type facetTestClaim struct {
-	Fact      string            `json:"fact"`
-	Meaning   string            `json:"meaning"`
+	Claim     string            `json:"claim"`
 	Level     string            `json:"level"`
 	Sources   []facetTestSource `json:"sources"`
 	AppliesTo []string          `json:"applies_to"`
@@ -608,9 +571,8 @@ func researchFacetTestOutput(facet string, claimCount int) facetTestOutput {
 	output := facetTestOutput{Facet: facet, Claims: []facetTestClaim{}}
 	for claimNumber := 1; claimNumber <= claimCount; claimNumber++ {
 		output.Claims = append(output.Claims, facetTestClaim{
-			Fact:    fmt.Sprintf("%s %s claim %d", researchFacetClaimTextMarker, facet, claimNumber),
-			Meaning: fmt.Sprintf("%s %s meaning %d", researchFacetClaimTextMarker, facet, claimNumber),
-			Level:   researchmodels.ClaimLevelShould,
+			Claim: fmt.Sprintf("%s %s claim %d", researchFacetClaimTextMarker, facet, claimNumber),
+			Level: researchmodels.ClaimLevelShould,
 			Sources: []facetTestSource{{
 				URL:       fmt.Sprintf("https://example.com/%s/%d", facet, claimNumber),
 				Quote:     fmt.Sprintf("%s %s quote %d", researchFacetQuoteMarker, facet, claimNumber),
@@ -717,10 +679,9 @@ func researchFacetStagedClaims(facet string, claimCount int) []researchmodels.Cl
 	claims := []researchmodels.Claim{}
 	for _, output := range researchFacetTestOutput(facet, claimCount).Claims {
 		claims = append(claims, researchmodels.Claim{
-			Facet:   facet,
-			Fact:    output.Fact,
-			Meaning: output.Meaning,
-			Level:   output.Level,
+			Facet: facet,
+			Claim: output.Claim,
+			Level: output.Level,
 			Sources: []researchmodels.ClaimSource{{
 				URL:       output.Sources[0].URL,
 				Quote:     output.Sources[0].Quote,

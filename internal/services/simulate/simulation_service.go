@@ -28,7 +28,6 @@ import (
 	"harness_cli/internal/models/verifymodels"
 	"harness_cli/internal/requests"
 	"harness_cli/internal/services/build"
-	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
@@ -57,40 +56,30 @@ const (
 	untriedFaultsAndKillNote              = "the faults 429 (too many requests), timeout and kill were not tried, because the time window has only one run and that run had no safe call left for the kill; use a longer window to try them"
 )
 
-const (
-	simulationProgressLabel = "simulation"
-)
-
 type simulationService struct {
-	phaseService           types.PhaseService
-	specService            types.SpecService
-	intentService          types.IntentService
-	simulationRepository   types.SimulationRepository
-	nodeRunner             types.NodeRunner
-	secretEnvFileService   types.SecretEnvFileService
-	frameworkChangeService types.FrameworkChangeService
-	eventSink              types.EventSink
-	eventRunID             func() string
-	settings               types.SimulationSettings
-	logger                 *slog.Logger
-	currentTime            func() time.Time
+	phaseService         types.PhaseService
+	specService          types.SpecService
+	intentService        types.IntentService
+	simulationRepository types.SimulationRepository
+	nodeRunner           types.NodeRunner
+	secretEnvFileService types.SecretEnvFileService
+	settings             types.SimulationSettings
+	logger               *slog.Logger
+	currentTime          func() time.Time
 }
 
 // NewSimulationService is the factory for SimulationService.
 func NewSimulationService(dependencies types.SimulationDependencies, settings types.SimulationSettings, logger *slog.Logger, currentTime func() time.Time) types.SimulationService {
 	return &simulationService{
-		phaseService:           dependencies.PhaseService,
-		specService:            dependencies.SpecService,
-		intentService:          dependencies.IntentService,
-		simulationRepository:   dependencies.SimulationRepository,
-		nodeRunner:             dependencies.NodeRunner,
-		secretEnvFileService:   dependencies.SecretEnvFileService,
-		frameworkChangeService: dependencies.FrameworkChangeService,
-		eventSink:              dependencies.EventSink,
-		eventRunID:             dependencies.EventRunID,
-		settings:               settings,
-		logger:                 logger,
-		currentTime:            currentTime,
+		phaseService:         dependencies.PhaseService,
+		specService:          dependencies.SpecService,
+		intentService:        dependencies.IntentService,
+		simulationRepository: dependencies.SimulationRepository,
+		nodeRunner:           dependencies.NodeRunner,
+		secretEnvFileService: dependencies.SecretEnvFileService,
+		settings:             settings,
+		logger:               logger,
+		currentTime:          currentTime,
 	}
 }
 
@@ -119,9 +108,6 @@ func (service *simulationService) SimulatePhase(ctx context.Context, request req
 	blockReason, outcomeError := simulationPhaseOutcome(run)
 	if blockReason == "" {
 		return run, outcomeError
-	}
-	if err := intake.GuardStage(ctx, service.frameworkChangeService, nil, intake.FrameworkStageSimulate, intake.FrameworkCheckEnd); err != nil {
-		return run, err
 	}
 	if err := service.phaseService.BlockPhase(sharedmodels.PhaseSimulate, blockReason); err != nil {
 		service.logger.Error("blocking the simulate phase failed", "run_id", run.RunID, "error", err)
@@ -175,35 +161,21 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 	}
 	// 6. Run the harness once, with the secrets the user filled in .env, and hide those values in what it printed.
 	//    Only a cancel by the caller stops here; other problems are judged below.
-	service.emitSimulationProgress(0, 1)
 	harness, err := service.runHarnessWithSecrets(ctx, request, runID, window.Start, faultPlanPath)
 	if err != nil {
 		return nil, err
 	}
-	service.emitSimulationProgress(1, 1)
 	harnessResult, runError := harness.result, harness.runError
 	// 7. Judge what the harness did and wrote: layer status, assertions and timeline.
 	run := service.newSimulationRun(request, runID, window, faultPlanPath)
 	run.Target = intent.Target
 	assertionInputs := simulationAssertionInputs{spec: spec, intent: intent, window: window, notifyConnector: findNotifyConnector(spec, intent), secretValues: harness.secretValues, explicitWindow: request.ExplicitWindow, plannedFires: expectedPlannedFires(spec.Trigger, window)}
 	service.judgeHarnessRun(run, harnessResult, runError, assertionInputs)
-	// The simulated project is the TypeScript one: the result of an export says that the export was not tested. It is
-	// the last note, because the first one after the settings explains the status in the error line.
-	run.Layer.Notes = append(run.Layer.Notes, intake.FrameworkTestNotes(intent)...)
 	// 8. Save the run (result.json, then latest.json) and log how it went.
 	if err := service.saveSimulationRun(run); err != nil {
 		return nil, err
 	}
 	return run, nil
-}
-
-// emitSimulationProgress reports how much of the one harness run is done.
-func (service *simulationService) emitSimulationProgress(done int, total int) {
-	runID := ""
-	if service.eventRunID != nil {
-		runID = service.eventRunID()
-	}
-	shared.EmitProgress(service.eventSink, runID, simulationProgressLabel, done, total)
 }
 
 // guardSimulationInput checks the request and the settings.

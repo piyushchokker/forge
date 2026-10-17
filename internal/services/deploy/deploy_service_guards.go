@@ -9,7 +9,6 @@ import (
 	"time"
 
 	compiletarget "harness_cli/compile-target"
-	"harness_cli/compile-target/definitions"
 	"harness_cli/internal/apperrors/deployerrors"
 	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/models/deploymodels"
@@ -27,9 +26,6 @@ const (
 	autonomyFinancialReasonFormat = "%q is an irreversible financial action"
 	autonomyUnansweredReason      = "the irreversible actions were assumed, not answered by the user"
 )
-
-// pythonPackagesInstallStep is what the user does when the Python packages of a product are not ready.
-const pythonPackagesInstallStep = "the build again and say yes to installing its packages"
 
 // guardDeployTarget allows only the local-cron target (exact spelling).
 func guardDeployTarget(target string) error {
@@ -131,8 +127,7 @@ func (service *deployService) guardCompiledProjectExists() error {
 
 // guardFrameworkExportExists needs the picked framework's entry file in exports/<framework>/ when a run starts
 // that export: main.py for python, crewai and langgraph, src/main.ts for the Agent SDK. TypeScript and n8n run
-// the verified project, which guardCompiledProjectExists already checked. This only says that the scheduler has
-// something to start; that the export is the signed framework's is proven by the framework check of the deploy.
+// the verified project, which guardCompiledProjectExists already checked.
 func (service *deployService) guardFrameworkExportExists(framework string) error {
 	entryFile := ""
 	if intake.IsPythonFamilyFramework(framework) {
@@ -169,7 +164,7 @@ func (service *deployService) guardAgentSDKPackagesInstalled(framework string, e
 	}
 	if !installed {
 		service.logger.Error("the agent-sdk export is not installed", "path", packagePath)
-		return deployerrors.NewErrFrameworkExportNotInstalled(framework, packagePath+" not found", "npm install in "+exportDirectory)
+		return deployerrors.NewErrFrameworkExportNotInstalled(framework, packagePath, "npm install in "+exportDirectory)
 	}
 	return nil
 }
@@ -242,7 +237,7 @@ func mayAutoApproveAfterCanary(deployment *deploymodels.Deployment) bool {
 // guardLoggedInWhenSpecCallsAModel refuses to deploy a workflow with llm or agent nodes while no OpenRouter key is
 // saved: its scheduled runs would all fail (ADR 0008). A workflow without model calls needs no key.
 func (service *deployService) guardLoggedInWhenSpecCallsAModel(spec *designmodels.WorkflowSpec) error {
-	if !definitions.CallsAModel(spec) {
+	if !specCallsAModel(spec) {
 		return nil
 	}
 	if _, err := service.loginService.SavedOpenRouterAPIKey(); err != nil {
@@ -250,4 +245,14 @@ func (service *deployService) guardLoggedInWhenSpecCallsAModel(spec *designmodel
 		return err
 	}
 	return nil
+}
+
+// specCallsAModel reports whether any node of the spec is an llm or agent node.
+func specCallsAModel(spec *designmodels.WorkflowSpec) bool {
+	for _, node := range spec.Nodes {
+		if node.Kind == designmodels.NodeKindLLM || node.Kind == designmodels.NodeKindAgent {
+			return true
+		}
+	}
+	return false
 }

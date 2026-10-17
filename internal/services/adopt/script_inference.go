@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"harness_cli/internal/adapters/coreadapters"
-	"harness_cli/internal/adapters/eventadapters"
 	"harness_cli/internal/apperrors/adopterrors"
 	"harness_cli/internal/models/adoptmodels"
 	"harness_cli/internal/models/designmodels"
@@ -129,7 +128,6 @@ func (service *AdoptServiceImpl) InferSpecFromScript(ctx context.Context, source
 
 	// 3. Repair once in the same session when the proposal has problems.
 	if len(problems) > 0 {
-		eventadapters.EmitRepair(service.eventSink, runRequest.RunID, "script proposal: "+problems[0], 1)
 		repairRequest := service.buildScriptRunRequest(*profile, systemPrompt, specID+"-repair", buildScriptRepairPrompt(problems), result.SessionID)
 		result, err = service.runScriptInference(ctx, repairRequest)
 		if err != nil {
@@ -156,26 +154,24 @@ func (service *AdoptServiceImpl) buildScriptPrompt(sourcePath string, sourceText
 
 // buildScriptRunRequest fills one architect request. The write allowlist is empty: the model writes no file.
 func (service *AdoptServiceImpl) buildScriptRunRequest(profile sharedmodels.AgentProfile, systemPrompt string, runName string, prompt string, resumeSessionID string) types.AgentRunRequest {
-	request := types.AgentRunRequest{
+	return types.AgentRunRequest{
 		RunID:            "adopt-" + runName,
 		ProfileName:      sharedmodels.ProfileArchitect,
 		SystemPrompt:     systemPrompt,
 		Prompt:           prompt,
 		Model:            profile.Model,
+		AllowedTools:     profile.AllowedTools,
 		WriteAllowlist:   []string{},
+		MaxTurns:         profile.MaxTurns,
 		TokenBudget:      profile.TokenBudget,
 		OutputSchemaJSON: json.RawMessage(AdoptScriptProposalSchemaJSON),
 		ResumeSessionID:  resumeSessionID,
 	}
-	shared.ApplyTaskPolicy(&request, shared.TaskPolicyOptions{
-		Task: shared.TaskDesign, Role: sharedmodels.ProfileArchitect, Profile: profile,
-	})
-	return request
 }
 
 // runScriptInference runs the core once. A cancel or a deadline becomes ErrAdoptCancelled (R23).
 func (service *AdoptServiceImpl) runScriptInference(ctx context.Context, request types.AgentRunRequest) (types.AgentRunResult, error) {
-	result, err := shared.RunHelperModel(ctx, service.coreAdapter, request, types.ModelRoleAdoptInference, service.eventSink, service.currentTime)
+	result, err := service.coreAdapter.Run(ctx, request, service.eventSink)
 	if err == nil {
 		return result, nil
 	}
