@@ -127,11 +127,11 @@ func (harness *dataHandlingHarness) hasFile(t *testing.T, path string) bool {
 func dataHandlingTestStyleOf(letter string) string {
 	switch letter {
 	case designmodels.VariantLetterA:
-		return designmodels.VariantStyleSimplest
+		return designmodels.VariantStyleConservative
 	case designmodels.VariantLetterB:
-		return designmodels.VariantStyleCheapest
+		return designmodels.VariantStyleBalanced
 	}
-	return designmodels.VariantStyleCareful
+	return designmodels.VariantStyleAutonomous
 }
 
 // dataHandlingTestSpec builds a small spec with the given nodes.

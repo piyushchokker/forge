@@ -2,7 +2,6 @@ package types
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"harness_cli/internal/models/designmodels"
@@ -32,9 +31,6 @@ type ObservedEventLogService interface {
 	// SetListener replaces the listener; nil stops listening. The listener must be safe to call from any
 	// goroutine, because research facets emit from RunBounded's goroutines.
 	SetListener(listener func(event Event))
-	// AddListener adds a listener next to the others and returns a function that removes it again. The listener
-	// must be safe to call from any goroutine.
-	AddListener(listener func(event Event)) func()
 }
 
 // PhaseService moves the project through its phases. It is used by one goroutine at a time (D23):
@@ -130,83 +126,6 @@ type LoginService interface {
 	// (unsigned, edited or unreadable) and config.json has none: login then asks no framework question and saves only
 	// the key and the model. The framework is settled when the contract is signed (D89).
 	FrameworkSettledAtSigning() bool
-}
-
-// SetupCheckItem is one thing that must be ready before Forge accepts a request.
-type SetupCheckItem struct {
-	Name   string `json:"name"`   // openrouter_key | helper_folder | node | helper_sdk | product_runtime
-	Status string `json:"status"` // ok | missing | wrong_version | not_needed | unknown
-	Found  string `json:"found"`
-	Needed string `json:"needed"`
-	Fix    string `json:"fix"` // one command, or one sentence
-}
-
-// Names and statuses of the setup check items.
-const (
-	SetupItemOpenRouterKey  = "openrouter_key"
-	SetupItemHelperFolder   = "helper_folder"
-	SetupItemNode           = "node"
-	SetupItemHelperSDK      = "helper_sdk"
-	SetupItemProductRuntime = "product_runtime"
-
-	SetupStatusOK           = "ok"
-	SetupStatusMissing      = "missing"
-	SetupStatusWrongVersion = "wrong_version"
-	SetupStatusNotNeeded    = "not_needed"
-	SetupStatusUnknown      = "unknown"
-)
-
-// NodeVersionChecker checks that node is installed and at least the version Forge builds for.
-type NodeVersionChecker interface {
-	// CheckNodeVersion returns the version text on success, or ErrNodeNotInstalled, ErrNodeTooOld or
-	// ErrNodeVersionUnreadable from compile-target.
-	CheckNodeVersion(ctx context.Context) (string, error)
-}
-
-// HelperEnvironment describes the configured AI helper for the setup check. It starts the helper without an
-// OpenRouter key, so the check calls no model.
-type HelperEnvironment interface {
-	// Core returns sidecar-ts, sidecar-py, scripted, or "" when the setting is unusable.
-	Core() string
-	// Language returns typescript or python.
-	Language() string
-	// EntryPath returns the file that must exist before the helper can start.
-	EntryPath() (string, error)
-	// EntryExists reports whether the helper entry file exists.
-	EntryExists() (bool, error)
-	// Folder returns the helper folder that holds package.json / pyproject.toml.
-	Folder() (string, error)
-	// PinnedSDKVersion returns the SDK version this Forge pins for the helper.
-	PinnedSDKVersion() string
-	// VenvReady reports whether the Python helper has its own .venv; true for the TypeScript helper.
-	VenvReady() bool
-	// RepairCommand returns the full command that installs the helper's SDK.
-	RepairCommand() (string, error)
-	// ReadHello starts the helper without an OpenRouter key, reads its hello answer within timeout and stops it.
-	ReadHello(ctx context.Context, timeout time.Duration) (HelloResult, error)
-}
-
-// SetupCheckDependencies are what SetupCheckService calls.
-type SetupCheckDependencies struct {
-	LoginService   LoginService
-	PythonFinder   PythonFinder
-	NodeChecker    NodeVersionChecker
-	Helper         HelperEnvironment
-	ProcessRunner  ProcessRunner
-	ProgramCommand string // full path of the running program used in fix commands
-	// HelperTimeout is how long the helper hello check may take; 0 means SetupHelperTimeout (10s).
-	HelperTimeout time.Duration
-	Logger        *slog.Logger
-}
-
-// SetupCheckService checks that this computer is ready before Forge accepts a request.
-type SetupCheckService interface {
-	// Check returns every item in order and never stops at the first problem.
-	Check(ctx context.Context) []SetupCheckItem
-	// CanRepairHelper reports whether npm ci can run in the helper folder now.
-	CanRepairHelper() bool
-	// RepairHelper runs npm ci in the helper folder. The caller has already asked the user.
-	RepairHelper(ctx context.Context) error
 }
 
 // Where a found framework came from (FrameworkFinding.Source).

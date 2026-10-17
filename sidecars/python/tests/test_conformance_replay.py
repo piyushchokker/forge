@@ -97,12 +97,8 @@ def test_conformance_transcripts_replay_exactly(transcript_file):
     missing = [method for method in transcript["requires_capabilities"] if method not in announced]
     if missing:
         pytest.skip(f"{transcript_file.name} ({transcript['name']}) needs {missing}, which this host does not announce")
-    sdk_unavailable = transcript.get("sdk_unavailable")
-    if sdk_unavailable is not None:
-        under_test = build_test_host(None, sdk_reason=sdk_unavailable, sdk_code=sdk_unavailable, gate_timeout_seconds=2.0, shutdown_wait_seconds=0.5)
-    else:
-        agent_sdk = fake_agent_sdk_from_fake_core(transcript["fake_core"])
-        under_test = build_test_host(agent_sdk, gate_timeout_seconds=2.0, shutdown_wait_seconds=0.5)
+    agent_sdk = fake_agent_sdk_from_fake_core(transcript["fake_core"])
+    under_test = build_test_host(agent_sdk, gate_timeout_seconds=2.0, shutdown_wait_seconds=0.5)
     forge_methods = [step["message"].get("method") for step in transcript["steps"] if step["from"] == "forge" and "message" in step]
 
     async def scenario() -> tuple[bool, int]:

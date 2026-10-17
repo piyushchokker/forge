@@ -20,15 +20,11 @@ import (
 	"harness_cli/internal/models/sharedmodels"
 )
 
-// designCommandExpectedTable is the §4.9 variant table of designCommandTestOutcome plus the flow story,
-// framework note and checks line of S05.
+// designCommandExpectedTable is the §4.9 variant table of designCommandTestOutcome.
 const designCommandExpectedTable = "design · 3 variants · run run-20261128T090000-a1b2c3\n" +
-	"Every hour → node a → node b → node c → node d → node e → node f → node g\n" +
-	"Framework: typescript. Forge builds and runs the TypeScript workflow.\n" +
-	"Checks: 17 of 17 passed. Your rule \"approve every email\" is kept.\n" +
-	"  a simplest     score 0.81  $1.20/mo  ~15 approvals/wk  lint pass  review pass\n" +
-	"  b cheapest     score 0.88  $2.10/mo  10 approvals then 0  lint pass  review fix (1 major)\n" +
-	"  c careful      score 0.74  cost unknown  0 approvals  lint fail (2 errors)  review pass\n"
+	"  a conservative score 0.81  $1.20/mo  ~15 approvals/wk  lint pass  review pass\n" +
+	"  b balanced     score 0.88  $2.10/mo  10 approvals then 0  lint pass  review fix (1 major)\n" +
+	"  c autonomous   score 0.74  cost unknown  0 approvals  lint fail (2 errors)  review pass\n"
 
 // designCommandPickQuestion is the §4.7 pick question the fake service asks.
 var designCommandPickQuestion = sharedmodels.Question{
@@ -36,7 +32,7 @@ var designCommandPickQuestion = sharedmodels.Question{
 	Slot:        "variant",
 	Kind:        sharedmodels.QuestionKindSingleChoice,
 	Text:        "Pick a design variant",
-	Options:     []sharedmodels.QuestionOption{{Value: "a", Label: "a simplest"}, {Value: "b", Label: "b cheapest"}},
+	Options:     []sharedmodels.QuestionOption{{Value: "a", Label: "a conservative"}, {Value: "b", Label: "b balanced"}},
 	Recommended: "b",
 	Why:         "Highest weighted design score among variants that passed lint.",
 }
@@ -102,15 +98,8 @@ func designCommandTestVariant(letter string, style string, total float64, nodeCo
 	}
 	return designmodels.DesignVariant{
 		Record: designmodels.VariantRecord{SchemaVersion: designmodels.CurrentVariantRecordSchemaVersion, Letter: letter, Style: style, Title: "Variant " + letter},
-		Spec: &designmodels.WorkflowSpec{
-			Trigger: designmodels.SpecTrigger{Type: designmodels.SpecTriggerSchedule, Every: "1h"},
-			Nodes:   nodes,
-		},
-		Lint: designmodels.VariantLint{
-			SchemaVersion: designmodels.CurrentVariantLintSchemaVersion,
-			Passed:        true,
-			Report:        designmodels.LintReport{RulesRun: 17, Passed: true, Findings: []designmodels.LintFinding{}},
-		},
+		Spec:   &designmodels.WorkflowSpec{Nodes: nodes},
+		Lint:   designmodels.VariantLint{SchemaVersion: designmodels.CurrentVariantLintSchemaVersion, Passed: true},
 		Review: designmodels.SpecReview{Verdict: designmodels.SpecReviewVerdictPass, Findings: []designmodels.SpecReviewFinding{}},
 		Score:  designmodels.DesignScore{Total: total, CostKnown: true, ApprovalsKnown: true},
 	}
@@ -118,22 +107,20 @@ func designCommandTestVariant(letter string, style string, total float64, nodeCo
 
 // designCommandTestOutcome is the §4.9 example: a, b and c, b recommended, nothing picked yet.
 func designCommandTestOutcome() designmodels.DesignOutcome {
-	variantA := designCommandTestVariant("a", designmodels.VariantStyleSimplest, 0.81, 6)
+	variantA := designCommandTestVariant("a", designmodels.VariantStyleConservative, 0.81, 6)
 	variantA.Score.MonthlyCostUSD = 1.2
 	variantA.Score.ApprovalsPerWeek = 15
-	variantB := designCommandTestVariant("b", designmodels.VariantStyleCheapest, 0.88, 7)
+	variantB := designCommandTestVariant("b", designmodels.VariantStyleBalanced, 0.88, 7)
 	variantB.Score.MonthlyCostUSD = 2.1
 	variantB.Score.OneTimeApprovals = 10
 	variantB.Review = designmodels.SpecReview{Verdict: designmodels.SpecReviewVerdictFix, Findings: []designmodels.SpecReviewFinding{{Severity: designmodels.SpecReviewSeverityMajor}}}
-	variantC := designCommandTestVariant("c", designmodels.VariantStyleCareful, 0.74, 5)
+	variantC := designCommandTestVariant("c", designmodels.VariantStyleAutonomous, 0.74, 5)
 	variantC.Score.CostKnown = false
-	variantC.Lint = designmodels.VariantLint{SchemaVersion: designmodels.CurrentVariantLintSchemaVersion, Passed: false, ErrorCount: 2, Report: designmodels.LintReport{RulesRun: 17, Passed: false, Findings: []designmodels.LintFinding{}}}
+	variantC.Lint = designmodels.VariantLint{SchemaVersion: designmodels.CurrentVariantLintSchemaVersion, Passed: false, ErrorCount: 2}
 	return designmodels.DesignOutcome{
-		DesignRunID:  "run-20261128T090000-a1b2c3",
-		Variants:     []designmodels.DesignVariant{variantA, variantB, variantC},
-		Recommended:  "b",
-		Framework:    "typescript",
-		ApprovalRule: "approve every email",
+		DesignRunID: "run-20261128T090000-a1b2c3",
+		Variants:    []designmodels.DesignVariant{variantA, variantB, variantC},
+		Recommended: "b",
 	}
 }
 
@@ -169,10 +156,8 @@ func TestDesignCommandPrintsTheVariantTableAndThePick(t *testing.T) {
 		expectedCount int
 		expectedText  string
 	}{
-		{name: "picked", outcome: designCommandPickedOutcome(), arguments: []string{"--variants", "3"}, expectedCount: 3,
+		{name: "picked", outcome: designCommandPickedOutcome(), arguments: []string{}, expectedCount: 3,
 			expectedText: designCommandExpectedTable + "recommended: b\npicked: b → .forge/spec.yaml\n"},
-		{name: "default count is one", outcome: designCommandTestOutcome(), arguments: []string{"--no-pick"}, expectedCount: 1,
-			expectedText: designCommandExpectedTable + "recommended: b\npick one with: forge design pick <letter>\n"},
 		{name: "not picked with two variants", outcome: designCommandTestOutcome(), arguments: []string{"--variants", "2", "--no-pick"}, expectedCount: 2,
 			expectedText: designCommandExpectedTable + "recommended: b\npick one with: forge design pick <letter>\n"},
 	}
@@ -196,24 +181,6 @@ func TestDesignCommandPrintsTheVariantTableAndThePick(t *testing.T) {
 	}
 }
 
-// T4: a failed lint shows the failure count in the checks line.
-func TestDesignCommandShowsTheFailureCountWhenLintFailed(t *testing.T) {
-	outcome := designCommandTestOutcome()
-	outcome.Recommended = ""
-	outcome.Variants = outcome.Variants[:1]
-	outcome.Variants[0].Lint.Passed = false
-	outcome.Variants[0].Lint.ErrorCount = 2
-
-	result := clitest.RunCommand(t, designcommands.NewDesignCommand(&designCommandFakeService{outcome: outcome}), "", "--no-pick")
-
-	if result.ExitCode != sharederrors.ExitCodeSuccess {
-		t.Fatalf("expected success, got exit %d and stderr %q", result.ExitCode, result.Stderr)
-	}
-	if !strings.Contains(result.Stdout, "Checks: 15 of 17 passed. 2 checks failed.\n") {
-		t.Errorf("expected the failure count in the checks line, got:\n%s", result.Stdout)
-	}
-}
-
 // 012 slice 8 review F07 (D64): the schema rename line stays in the pick question. The table prints it, on its own line
 // under the variant, only when no question was asked, so a design with a pick never shows it twice.
 func TestDesignCommandPrintsTheSchemaRenameLineOnlyWhenNoQuestionWasAsked(t *testing.T) {
@@ -226,7 +193,7 @@ func TestDesignCommandPrintsTheSchemaRenameLineOnlyWhenNoQuestionWasAsked(t *tes
 	noQuestion := clitest.RunCommand(t, designcommands.NewDesignCommand(&designCommandFakeService{outcome: noQuestionOutcome}), "", "--no-pick")
 	picked := clitest.RunCommand(t, designcommands.NewDesignCommand(&designCommandFakeService{outcome: pickedOutcome}), "")
 
-	if strings.Count(noQuestion.Stdout, renameLine) != 1 || !strings.Contains(noQuestion.Stdout, "review fix (1 major)\n    "+renameLine+"\n  c careful") {
+	if strings.Count(noQuestion.Stdout, renameLine) != 1 || !strings.Contains(noQuestion.Stdout, "review fix (1 major)\n    "+renameLine+"\n  c autonomous") {
 		t.Errorf("expected the line once on its own line under variant b, got:\n%s", noQuestion.Stdout)
 	}
 	if strings.Contains(picked.Stdout, renameLine) || strings.Contains(picked.Stdout, "review fix (1 major)  ") {
@@ -329,21 +296,19 @@ func TestDesignCommandWithJsonWritesQuestionsToStderr(t *testing.T) {
 func TestDesignCommandPrintsThePartialOutcomeBeforeTheError(t *testing.T) {
 	noPickableOutcome := designCommandTestOutcome()
 	noPickableOutcome.Recommended = ""
-	sixNodeTable := strings.Replace(designCommandExpectedTable, " → node f → node g", " → node f", 1)
 	testCases := []struct {
 		name              string
 		outcome           designmodels.DesignOutcome
 		runError          error
 		exitCode          int
 		expectRecommended bool
-		expectedPrefix    string
 		expectedEnding    string
 	}{
 		// Nothing is pickable, so there is no recommended line and no pick hint: the table is the whole output.
 		{name: "no pickable variant", outcome: noPickableOutcome, runError: &designerrors.ErrNoPickableVariant{Letters: []string{"a", "b", "c"}}, exitCode: sharederrors.ExitCodeCheckFailed,
-			expectedPrefix: sixNodeTable, expectedEnding: sixNodeTable},
+			expectedEnding: designCommandExpectedTable},
 		{name: "input closed", outcome: designCommandTestOutcome(), runError: sharederrors.NewErrPromptInputClosed("design.pick_variant"), exitCode: sharederrors.ExitCodeCancelled, expectRecommended: true,
-			expectedPrefix: designCommandExpectedTable, expectedEnding: "recommended: b\npick one with: forge design pick <letter>\n"},
+			expectedEnding: "recommended: b\npick one with: forge design pick <letter>\n"},
 	}
 
 	for _, testCase := range testCases {
@@ -355,7 +320,7 @@ func TestDesignCommandPrintsThePartialOutcomeBeforeTheError(t *testing.T) {
 			if result.ExitCode != testCase.exitCode {
 				t.Errorf("expected exit %d, got %d (stderr %q)", testCase.exitCode, result.ExitCode, result.Stderr)
 			}
-			if !strings.HasPrefix(result.Stdout, testCase.expectedPrefix) {
+			if !strings.HasPrefix(result.Stdout, designCommandExpectedTable) {
 				t.Errorf("expected the variant table before the error, got %q", result.Stdout)
 			}
 			if !strings.HasSuffix(result.Stdout, testCase.expectedEnding) {

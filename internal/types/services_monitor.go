@@ -89,9 +89,6 @@ type RenderedReportFile struct {
 	OutputPath  string // store-relative
 	DisplayPath string // filepath.Join(store.RootDirectory(), OutputPath)
 	Verdict     string // the report verdict as stored (redacted)
-	// FrameworkChain is the chain of saved framework checks and FrameworkProven says every stage ended ok.
-	FrameworkChain  string
-	FrameworkProven bool
 }
 
 // NorthStarProjectOpener builds the read-only repositories of one project folder.
@@ -243,9 +240,8 @@ type UpdateService interface {
 	CheckUpdate(ctx context.Context) (monitormodels.UpdateResult, error)
 	// AbortUpdate is `forge update --abort`: stop the update and put the previous version back when needed.
 	AbortUpdate(ctx context.Context) (monitormodels.UpdateResult, error)
-	// ReinstallLiveVersion is `forge update --reinstall`: deploy the version `forge rollback` made live (R44–R47), or
-	// install the Python packages of the deployed version again when only those are missing.
-	ReinstallLiveVersion(ctx context.Context, prompter Prompter) (monitormodels.UpdateResult, error)
+	// ReinstallLiveVersion is `forge update --reinstall`: deploy the version `forge rollback` made live (R44–R47).
+	ReinstallLiveVersion(ctx context.Context) (monitormodels.UpdateResult, error)
 }
 
 // UpdateDependencies are the live-side services. None may be nil, except LiveProbeService (S77 R31).
@@ -268,8 +264,7 @@ type UpdateDependencies struct {
 	StateLock                   LockingFileStore            // the live .forge folder; an install holds its lock
 	CandidateFactory            CandidateServicesFactory
 	ShadowRunService            ShadowRunService
-	ProductEnvironmentService   ProductEnvironmentService // asks before an update installs Python packages, and repairs live's
-	LiveProbeService            LiveProbeService          // S77; optional: nil fails an update only when a read node must be probed (R31)
+	LiveProbeService            LiveProbeService // S77; optional: nil fails an update only when a read node must be probed (R31)
 	Logger                      *slog.Logger
 	CurrentTime                 func() time.Time
 	RandomSource                io.Reader
@@ -350,7 +345,8 @@ type CriterionRowView struct {
 
 // ClaimRecheckOutputClaim is the one claim the researcher wrote. Forge sets every other field.
 type ClaimRecheckOutputClaim struct {
-	Claim     string                     `json:"claim"`
+	Fact      string                     `json:"fact"`
+	Meaning   string                     `json:"meaning"`
 	Level     string                     `json:"level"`
 	Sources   []ClaimRecheckOutputSource `json:"sources"`
 	AppliesTo []string                   `json:"applies_to"`

@@ -60,7 +60,9 @@ func collectProfileProblems(profile sharedmodels.AgentProfile, fileName string, 
 	problems = append(problems, collectAllowedToolProblems(profile, catalog)...)
 	problems = append(problems, collectPatternListProblems("write_allowlist", profile.WriteAllowlist)...)
 	problems = append(problems, collectPatternListProblems("read_denylist", profile.ReadDenylist)...)
-	problems = append(problems, ValidateProfileLimits(profile)...)
+	if profile.MaxTurns <= 0 {
+		problems = append(problems, fmt.Sprintf("max_turns must be > 0 (got %d)", profile.MaxTurns))
+	}
 	if profile.TokenBudget <= 0 {
 		problems = append(problems, fmt.Sprintf("token_budget must be > 0 (got %d)", profile.TokenBudget))
 	}

@@ -51,15 +51,15 @@ func designTestRandomBytes() io.Reader {
 	return bytes.NewReader([]byte{0xa1, 0xb2, 0xc3})
 }
 
-// designTestStyleOf returns the variation style of a letter.
+// designTestStyleOf returns the fixed style of a letter (D01).
 func designTestStyleOf(letter string) string {
 	switch letter {
 	case designmodels.VariantLetterA:
-		return designmodels.VariantStyleSimplest
+		return designmodels.VariantStyleConservative
 	case designmodels.VariantLetterB:
-		return designmodels.VariantStyleCheapest
+		return designmodels.VariantStyleBalanced
 	}
-	return designmodels.VariantStyleCareful
+	return designmodels.VariantStyleAutonomous
 }
 
 // designTestSpecID is the spec id each letter's proposal uses, so fakes can tell the variants apart.
@@ -289,20 +289,14 @@ type designFakePhaseService struct {
 	blockError       error
 	appendAuditError error
 	designPassed     bool
-	designRunning    bool
 }
 
 func (phase *designFakePhaseService) record(call string) {
 	*phase.callOrder = append(*phase.callOrder, call)
 }
 
-// CurrentState returns the saved design phase status when a test sets it, else an empty state.
+// CurrentState returns an empty state; the design service does not need it.
 func (phase *designFakePhaseService) CurrentState() (*sharedmodels.ProjectState, error) {
-	if phase.designRunning {
-		return &sharedmodels.ProjectState{Phases: map[sharedmodels.ProjectPhase]sharedmodels.PhaseRecord{
-			sharedmodels.PhaseDesign: {Status: sharedmodels.PhaseStatusRunning},
-		}}, nil
-	}
 	return &sharedmodels.ProjectState{}, nil
 }
 
@@ -597,15 +591,11 @@ func designTestScore(specID string, total float64, costKnown bool) designmodels.
 	}
 }
 
-// designScriptedPrompter answers every question with the next scripted answer, or with one fixed answer,
-// and remembers the questions. It can also fail one chosen question id.
+// designScriptedPrompter answers every question with one letter and remembers the questions.
 type designScriptedPrompter struct {
-	answer          string
-	answers         []string
-	err             error
-	errorQuestionID string
-	errorFor        error
-	questions       []sharedmodels.Question
+	answer    string
+	err       error
+	questions []sharedmodels.Question
 }
 
 func (prompter *designScriptedPrompter) Ask(question sharedmodels.Question) (sharedmodels.Answer, error) {
@@ -613,15 +603,7 @@ func (prompter *designScriptedPrompter) Ask(question sharedmodels.Question) (sha
 	if prompter.err != nil {
 		return sharedmodels.Answer{}, prompter.err
 	}
-	if prompter.errorFor != nil && question.ID == prompter.errorQuestionID {
-		return sharedmodels.Answer{}, prompter.errorFor
-	}
-	value := prompter.answer
-	if len(prompter.answers) > 0 {
-		value = prompter.answers[0]
-		prompter.answers = prompter.answers[1:]
-	}
-	return sharedmodels.Answer{QuestionID: question.ID, Values: []string{value}}, nil
+	return sharedmodels.Answer{QuestionID: question.ID, Values: []string{prompter.answer}}, nil
 }
 
 // designFailingRandomSource is a random source that always fails.

@@ -37,7 +37,7 @@ func waveNineFacetEntry(facet string, quotes []string, maxUses int) map[string]a
 	claims := []any{}
 	for quoteIndex, quote := range quotes {
 		claims = append(claims, map[string]any{
-			"claim": waveNineClaimText + " " + facet + " " + string(rune('a'+quoteIndex)), "level": "should", "applies_to": []string{"publish"},
+			"fact": waveNineClaimText + " " + facet + " " + string(rune('a'+quoteIndex)), "meaning": "Stay inside this limit", "level": "should", "applies_to": []string{"publish"},
 			"sources": []any{map[string]any{"url": waveEightQuoteURL, "quote": quote,
 				"published": time.Now().UTC().Format("2006-01"), "primary": true}},
 		})
@@ -197,7 +197,7 @@ func waveNineWriteAnswers(t *testing.T, directory string, pickVariant bool) stri
 		"job_feeds": "rss feeds", "hard_preferences": "remote Go roles", "resume_source": "resume.pdf", "daily_top_n": "5", "G1": "adopt",
 	}
 	if pickVariant {
-		answers["design.single_variant"] = "accept"
+		answers["design.pick_variant"] = "a"
 	}
 	for sampleNumber := 1; sampleNumber <= 9; sampleNumber++ {
 		sampleID := "S0" + string(rune('0'+sampleNumber))

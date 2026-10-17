@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"harness_cli/internal/adapters/eventadapters"
@@ -16,7 +15,6 @@ import (
 	"harness_cli/internal/apperrors/agenterrors"
 	"harness_cli/internal/assets"
 	"harness_cli/internal/models/agentmodels"
-	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/requests"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
@@ -24,12 +22,8 @@ import (
 
 // Fixed settings of the agent loop.
 const (
-	// MaxAgentStepsPerTurn bounds how many model calls one prompt may cause before Forge asks "Continue?".
-	MaxAgentStepsPerTurn = 25
-	// ContinueQuestionID is the id of the 25-step Continue? question.
-	ContinueQuestionID = "agent.continue"
-	// ContinueQuestionText is the exact question asked at 25 steps.
-	ContinueQuestionText = "Continue?"
+	// MaxAgentStepsPerTurn bounds how many model calls one prompt may cause, so a confused model cannot loop for ever.
+	MaxAgentStepsPerTurn = 80
 	// DefaultReasoningEffort is how hard the model thinks before it answers or calls a tool.
 	DefaultReasoningEffort = "high"
 	// InterruptedToolResult is the result of a tool call that never ran because the user pressed Esc.
@@ -152,8 +146,7 @@ func (service *AgentServiceImpl) configuredPrompter(prompter types.Prompter) typ
 // the person's new message lets a refused tool run again.
 func (service *AgentServiceImpl) runAgentLoop(ctx context.Context, session *types.Session, prompter types.Prompter, observer types.Observer, record *types.TurnRecord) error {
 	failedCallsByTool := map[string]int{}
-	stepsInSegment := 0
-	for {
+	for step := 0; step < MaxAgentStepsPerTurn; step++ {
 		service.ManageContext(ctx, session, record)
 		response, err := service.callModel(ctx, session, observer)
 		if err != nil {
@@ -169,53 +162,10 @@ func (service *AgentServiceImpl) runAgentLoop(ctx context.Context, session *type
 		if ctx.Err() != nil {
 			return agenterrors.NewErrAgentTurnCancelled()
 		}
-		stepsInSegment++
-		if stepsInSegment < MaxAgentStepsPerTurn {
-			continue
-		}
-		continueTurn, err := service.askContinueAfterSteps(prompter)
-		if err != nil {
-			return err
-		}
-		if !continueTurn {
-			record.FinalAnswer = LastAssistantText(session)
-			return nil
-		}
-		stepsInSegment = 0
 	}
-}
-
-// askContinueAfterSteps asks "Continue?" at the step limit. Without a person it stops with exit code 7 as before.
-func (service *AgentServiceImpl) askContinueAfterSteps(prompter types.Prompter) (bool, error) {
-	if !prompteradapters.AsksPerson(prompter) {
-		service.dependencies.Logger.Warn("agent turn reached the step limit", "max_steps", MaxAgentStepsPerTurn)
-		return false, agenterrors.NewErrTooManyAgentSteps(MaxAgentStepsPerTurn)
-	}
-	question := sharedmodels.Question{
-		ID: ContinueQuestionID, Kind: sharedmodels.QuestionKindConfirm, Text: ContinueQuestionText,
-		Why:     "Forge took 25 steps. Continue for 25 more, or answer with what is done.",
-		Default: sharedmodels.ConfirmAnswerNo, Recommended: sharedmodels.ConfirmAnswerNo,
-	}
-	answer, err := prompter.Ask(question)
-	if err != nil {
-		service.dependencies.Logger.Warn("agent Continue? question failed; stopping at the step limit", "error", err)
-		return false, agenterrors.NewErrTooManyAgentSteps(MaxAgentStepsPerTurn)
-	}
-	if len(answer.Values) > 0 && answer.Values[0] == sharedmodels.ConfirmAnswerYes {
-		return true, nil
-	}
-	return false, nil
-}
-
-// LastAssistantText returns the last assistant text of the session, or an empty line when it had none.
-func LastAssistantText(session *types.Session) string {
-	for index := len(session.Messages) - 1; index >= 0; index-- {
-		message := session.Messages[index]
-		if message.Role == openrouteradapters.ChatRoleAssistant && strings.TrimSpace(message.Content) != "" {
-			return message.Content
-		}
-	}
-	return ""
+	// The model kept calling tools: stop and let the user decide.
+	service.dependencies.Logger.Warn("agent turn reached the step limit", "max_steps", MaxAgentStepsPerTurn)
+	return agenterrors.NewErrTooManyAgentSteps(MaxAgentStepsPerTurn)
 }
 
 // addToolNames adds the names of the called tools that are not in the list yet, in the order first called.
