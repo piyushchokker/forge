@@ -496,6 +496,7 @@ type researchFacetTestFixture struct {
 	memoryStore   *storage.MemoryFileStore
 	fileStore     types.FileStore // the store the service uses; tests may wrap memoryStore
 	core          *fakeFacetCore
+	coreOverride  types.CoreAdapter
 	phase         *fakeResearchPhaseService
 	intentService *fakeResearchIntentService
 	profiles      *fakeResearcherProfileService
@@ -530,11 +531,15 @@ func newResearchFacetTestFixture() *researchFacetTestFixture {
 
 // service builds the real ResearchFacetService with real repositories on the fixture's store.
 func (fixture *researchFacetTestFixture) service() types.ResearchFacetService {
+	coreAdapter := types.CoreAdapter(fixture.core)
+	if fixture.coreOverride != nil {
+		coreAdapter = fixture.coreOverride
+	}
 	dependencies := types.ResearchFacetDependencies{
 		PhaseService:            fixture.phase,
 		IntentService:           fixture.intentService,
 		ProfileService:          fixture.profiles,
-		CoreAdapter:             fixture.core,
+		CoreAdapter:             coreAdapter,
 		EventSink:               fixture.sink,
 		ResearchRepository:      researchrepositories.NewResearchRepository(fixture.fileStore),
 		FacetProgressRepository: researchrepositories.NewFacetProgressRepository(fixture.fileStore),
@@ -585,7 +590,8 @@ type facetTestOutput struct {
 }
 
 type facetTestClaim struct {
-	Claim     string            `json:"claim"`
+	Fact      string            `json:"fact"`
+	Meaning   string            `json:"meaning"`
 	Level     string            `json:"level"`
 	Sources   []facetTestSource `json:"sources"`
 	AppliesTo []string          `json:"applies_to"`
@@ -603,8 +609,9 @@ func researchFacetTestOutput(facet string, claimCount int) facetTestOutput {
 	output := facetTestOutput{Facet: facet, Claims: []facetTestClaim{}}
 	for claimNumber := 1; claimNumber <= claimCount; claimNumber++ {
 		output.Claims = append(output.Claims, facetTestClaim{
-			Claim: fmt.Sprintf("%s %s claim %d", researchFacetClaimTextMarker, facet, claimNumber),
-			Level: researchmodels.ClaimLevelShould,
+			Fact:    fmt.Sprintf("%s %s claim %d", researchFacetClaimTextMarker, facet, claimNumber),
+			Meaning: fmt.Sprintf("%s %s meaning %d", researchFacetClaimTextMarker, facet, claimNumber),
+			Level:   researchmodels.ClaimLevelShould,
 			Sources: []facetTestSource{{
 				URL:       fmt.Sprintf("https://example.com/%s/%d", facet, claimNumber),
 				Quote:     fmt.Sprintf("%s %s quote %d", researchFacetQuoteMarker, facet, claimNumber),
@@ -711,9 +718,10 @@ func researchFacetStagedClaims(facet string, claimCount int) []researchmodels.Cl
 	claims := []researchmodels.Claim{}
 	for _, output := range researchFacetTestOutput(facet, claimCount).Claims {
 		claims = append(claims, researchmodels.Claim{
-			Facet: facet,
-			Claim: output.Claim,
-			Level: output.Level,
+			Facet:   facet,
+			Fact:    output.Fact,
+			Meaning: output.Meaning,
+			Level:   output.Level,
 			Sources: []researchmodels.ClaimSource{{
 				URL:       output.Sources[0].URL,
 				Quote:     output.Sources[0].Quote,
