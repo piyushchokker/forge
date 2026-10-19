@@ -303,27 +303,27 @@ func (service *frameworkExportService) newPortRunID() (string, error) {
 
 // portRequest is a builder request with read-only tools, the one export body path and the python_body schema.
 func (service *frameworkExportService) portRequest(run *portRun, runID string, prompt string, node designmodels.SpecNode) types.AgentRunRequest {
-	request := types.AgentRunRequest{
+	return types.AgentRunRequest{
 		RunID:            runID,
 		ProfileName:      sharedmodels.ProfileBuilder,
 		SystemPrompt:     run.systemPrompt,
 		Prompt:           prompt,
 		Model:            run.profile.Model,
+		AllowedTools:     ReadOnlyBuilderTools(run.profile.AllowedTools),
 		WriteAllowlist:   []string{run.directory + "/" + python.NodeBodyPath(node.ID)},
+		MaxTurns:         run.profile.MaxTurns,
 		TokenBudget:      run.profile.TokenBudget,
 		OutputSchemaJSON: assets.PythonBodySchemaJSON,
 		WorkingDirectory: service.settings.ProjectDirectory,
 	}
-	shared.ApplyTaskPolicy(&request, shared.TaskPolicyOptions{
-		Task: shared.TaskBuilderNewStep, Role: sharedmodels.ProfileBuilder, Profile: *run.profile,
-	})
-	return request
 }
 
 // BuildPythonPortPrompt is the port prompt: the rules, then the node, its schema, the return contract and the
 // verified TypeScript body, each in a <forge-data> block, plus the problem of an earlier answer when there was one.
 func BuildPythonPortPrompt(framework string, node designmodels.SpecNode, spec *designmodels.WorkflowSpec, typeScriptBody string, answerProblem string) string {
 	var prompt strings.Builder
+	prompt.WriteString(shared.ProductLine(framework) + "\n")
+	prompt.WriteString(assets.FrameworkPage(framework))
 	fmt.Fprintf(&prompt, pythonPortPromptStart, node.ID, node.Kind, framework)
 	prompt.WriteString(pythonPortRulesLine)
 	writeForgeDataBlock(&prompt, "node", nodeDefinitionText(node))

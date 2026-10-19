@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"harness_cli/internal/apperrors/agenterrors"
 	"harness_cli/internal/types"
 )
 
 // handleCompactionFinished reports what /compact changed.
-func (model *SessionModel) handleCompactionFinished(message types.CompactionFinishedMessage) {
+func (model *SessionModel) handleCompactionFinished(message types.CompactionFinishedMessage) tea.Cmd {
 	model.endWork()
 	if model.CancelTurn != nil {
 		model.CancelTurn()
@@ -28,6 +30,7 @@ func (model *SessionModel) handleCompactionFinished(message types.CompactionFini
 	default:
 		model.Print(renderNotice(model.styles, compactionSummary(message.Outcome)))
 	}
+	return nil
 }
 
 // compactionSummary says what each kind of step did, lossless first, with the size before and after.

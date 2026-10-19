@@ -15,7 +15,7 @@ import (
 
 // diffCommandExpectedText is the exact §4.9 `forge diff a b` text for diffCommandTestDiff.
 const diffCommandExpectedText = `diff a b
-                   a simplest               b cheapest
+                   a conservative           b balanced
 score              0.81                     0.88
 intent_coverage    0.33 ×30%                0.67 ×30%
 reliability        0.75 ×20%                0.75 ×20%

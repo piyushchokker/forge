@@ -1,7 +1,6 @@
 package assets_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
 	"sort"
@@ -67,7 +66,7 @@ func TestRuntimeTriggerOutputSchemaMatchesThePublishedSchema(t *testing.T) {
 	if runtimeError != nil {
 		t.Fatalf("the generated trigger test needs the runtime copy at %s: %v", runtimeTriggerOutputSchemaPath, runtimeError)
 	}
-	if !bytes.Equal(published, runtimeCopy) {
+	if string(published) != string(runtimeCopy) {
 		t.Fatal("internal/assets/typescript/runtime/trigger_output.schema.json drifted from internal/assets/schemas/trigger_output.schema.json")
 	}
 }

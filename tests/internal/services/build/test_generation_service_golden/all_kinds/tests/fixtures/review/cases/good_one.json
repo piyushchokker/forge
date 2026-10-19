@@ -2,14 +2,6 @@
   "schema_version": 1,
   "node_id": "review",
   "name": "good_one",
-  "origin": "generated",
-  "inputs": {
-    "shape": {
-      "count": 1,
-      "items": [
-        "sample"
-      ]
-    }
-  },
+  "inputs": null,
   "expected": null
 }

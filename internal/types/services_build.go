@@ -182,33 +182,10 @@ type NodeTestGenerator interface {
 	BuildPlan(node designmodels.SpecNode, spec *designmodels.WorkflowSpec) (NodeTestPlan, []FixtureStub)
 }
 
-// CheckExampleRunner runs one already compiled step on an input example and returns its output.
-// The build uses the product runtime when it is available, else Go samples the step's schema.
-type CheckExampleRunner interface {
-	RunExample(ctx context.Context, request ExampleRunRequest) (json.RawMessage, error)
-}
-
-// ExampleRunRequest is one step and input example for CheckExampleRunner.
-type ExampleRunRequest struct {
-	Spec   *designmodels.WorkflowSpec
-	Node   designmodels.SpecNode
-	Inputs json.RawMessage
-}
-
-// CheckExampleSettings configures generated check examples: an optional small model call and runtime.
-type CheckExampleSettings struct {
-	CoreAdapter      CoreAdapter
-	Model            string
-	Runner           CheckExampleRunner
-	WorkingDirectory string
-}
-
-// FixtureStub is one fixture file written only when it does not exist yet, or when it is a generated check
-// example whose input changed.
+// FixtureStub is one fixture file written only when it does not exist yet.
 type FixtureStub struct {
-	Path      string
-	Content   []byte
-	Generated bool // a generated check example; a generated file may be regenerated when its input changed
+	Path    string
+	Content []byte
 }
 
 // NodeTestPlan is the JSON every generated test file passes to its describe…Node call (§4.2). Field order is JSON order.

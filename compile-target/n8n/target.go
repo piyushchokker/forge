@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"harness_cli/compile-target/blocks"
 	"harness_cli/internal/apperrors/builderrors"
 	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/models/buildmodels"
@@ -17,10 +18,9 @@ import (
 	"harness_cli/internal/types"
 )
 
-// The files an n8n compile writes, and the names and limits its workflow uses.
+// The three files an n8n compile writes, and the names and limits its workflow uses.
 const (
 	N8nReportPath       = "n8n/compile-report.json"
-	N8nLabelPath        = "n8n/forge_workflow.json"
 	N8nWorkflowPath     = "n8n/workflow.json"
 	N8nMockWorkflowPath = "n8n/workflow.mock.json"
 	n8nTriggerName      = "Trigger"
@@ -103,7 +103,7 @@ func (target *n8nTarget) CheckSpec(spec *designmodels.WorkflowSpec, _ *intakemod
 	return findN8nUnsupported(spec)
 }
 
-// Compile writes n8n/compile-report.json, n8n/workflow.json, n8n/workflow.mock.json and n8n/forge_workflow.json into out.
+// Compile writes n8n/compile-report.json, n8n/workflow.json and n8n/workflow.mock.json into out.
 func (target *n8nTarget) Compile(spec *designmodels.WorkflowSpec, intent *intakemodels.IntentContract, out types.FileStore) (buildmodels.CompileResult, error) {
 	// 1. A missing spec is a bug in the caller.
 	if spec == nil {
@@ -122,12 +122,11 @@ func (target *n8nTarget) Compile(spec *designmodels.WorkflowSpec, intent *intake
 	triggerNode := findN8nTriggerNode(spec)
 	mappedNodes := target.mapEveryNode(spec, triggerNode)
 	workflow := target.assembleWorkflow(spec, intent, triggerNode.ID, mappedNodes)
-	// 5. Build the files in memory: report, import file, mock file with pinned data, and the label of the product.
+	// 5. Build the three files in memory: report, import file, mock file with pinned data.
 	report := target.buildReport(spec, intent, specHash, mappedNodes, workflow)
 	mockWorkflow := addN8nPinData(workflow, spec, mappedNodes)
-	label := n8nProductLabel{SchemaVersion: currentN8nLabelVersion, Framework: target.Name(), SpecID: spec.ID, SpecHash: specHash}
-	// 6. Write them.
-	if err := writeN8nFiles(out, label, report, workflow, mockWorkflow); err != nil {
+	// 6. Write them in byte order of path.
+	if err := writeN8nFiles(out, report, workflow, mockWorkflow); err != nil {
 		return buildmodels.CompileResult{}, err
 	}
 	// 7. Say what was written.
@@ -158,6 +157,12 @@ func (target *n8nTarget) mapEveryNode(spec *designmodels.WorkflowSpec, triggerNo
 
 // mapN8nTrigger maps the top-level trigger (rows 1 to 3 of the mapping table).
 func (target *n8nTarget) mapN8nTrigger(spec *designmodels.WorkflowSpec, triggerNode designmodels.SpecNode) n8nMappedNode {
+	if triggerNode.Block != "" {
+		mapped, err := target.mapN8nBlockNode(spec, triggerNode, "Trigger")
+		if err == nil {
+			return mapped
+		}
+	}
 	entry := target.catalog.Nodes[N8nCatalogKeyManualTrigger]
 	parameters := map[string]any{}
 	notes := []string{}
@@ -182,6 +187,13 @@ func (target *n8nTarget) mapN8nTrigger(spec *designmodels.WorkflowSpec, triggerN
 
 // mapN8nSpecNode maps one non-trigger spec node by its kind (rows 4 to 10 of the mapping table).
 func (target *n8nTarget) mapN8nSpecNode(spec *designmodels.WorkflowSpec, node designmodels.SpecNode) n8nMappedNode {
+	if node.Block != "" {
+		mapped, err := target.mapN8nBlockNode(spec, node, node.ID)
+		if err == nil {
+			return mapped
+		}
+		return target.mapN8nCodeStubWithError(spec, node, err)
+	}
 	switch node.Kind {
 	case designmodels.NodeKindAction:
 		return target.mapN8nAction(spec, node)
@@ -304,6 +316,49 @@ func (target *n8nTarget) mapN8nStore(spec *designmodels.WorkflowSpec, node desig
 	return finishN8nNode(n8nMappedNode{mainNode: tableNode}, node, node.Kind, buildmodels.N8nNodeStatusNeedsSetup, []string{n8nNoteStoreSetup})
 }
 
+// mapN8nBlockNode maps one block node through the n8n block writer.
+func (target *n8nTarget) mapN8nBlockNode(spec *designmodels.WorkflowSpec, node designmodels.SpecNode, reportNodeID string) (n8nMappedNode, error) {
+	writer, err := blocks.NewWriter("n8n")
+	if err != nil {
+		return n8nMappedNode{}, err
+	}
+	output := blocks.NewProductOutput("n8n")
+	step := blocks.BlockStep{Spec: spec, Node: node, Framework: "n8n"}
+	if err := writer.Write(step, output); err != nil {
+		return n8nMappedNode{}, err
+	}
+	if len(output.N8nNodes) == 0 {
+		return n8nMappedNode{}, builderrors.NewErrN8nConstructsUnsupported([]string{"node " + node.ID + " has no n8n mapping"})
+	}
+	produced := output.N8nNodes[0]
+	produced.Main.Name = reportNodeName(reportNodeID, node.ID, produced.Main.Name)
+	produced.Report.NodeID = reportNodeID
+	if produced.Report.N8nName == node.ID {
+		produced.Report.N8nName = produced.Main.Name
+	}
+	mapped := n8nMappedNode{mainNode: produced.Main, report: produced.Report}
+	if produced.Model != nil {
+		model := *produced.Model
+		mapped.modelNode = &model
+	}
+	return mapped, nil
+}
+
+// reportNodeName keeps the synthesized Trigger name for the trigger report.
+func reportNodeName(reportNodeID string, nodeID string, producedName string) string {
+	if reportNodeID == "Trigger" && nodeID != "Trigger" {
+		return nodeID
+	}
+	return producedName
+}
+
+// mapN8nCodeStubWithError maps a block the writer refused to a note carrying the refusal.
+func (target *n8nTarget) mapN8nCodeStubWithError(spec *designmodels.WorkflowSpec, node designmodels.SpecNode, cause error) n8nMappedNode {
+	stub := "// Forge: block " + node.Block + " could not be mapped: " + cause.Error()
+	codeNode := newN8nNode(spec.ID, node.ID, target.catalog.Nodes[N8nCatalogKeyCode], map[string]any{"jsCode": stub})
+	return finishN8nNode(n8nMappedNode{mainNode: codeNode}, node, node.Kind, buildmodels.N8nNodeStatusNeedsSetup, []string{cause.Error()})
+}
+
 // newN8nNode builds an n8n node with a stable id; the position is set later.
 func newN8nNode(specID string, name string, entry buildmodels.N8nNodeType, parameters map[string]any) buildmodels.N8nNode {
 	return buildmodels.N8nNode{
@@ -383,10 +438,20 @@ func (target *n8nTarget) assembleWorkflow(spec *designmodels.WorkflowSpec, inten
 			nodes = append(nodes, modelNode)
 		}
 	}
+	connections := buildN8nConnections(spec, triggerName, rootNames)
+	for _, mapped := range mappedNodes {
+		if mapped.modelNode == nil {
+			continue
+		}
+		link := buildmodels.N8nConnection{Node: mapped.mainNode.Name, Type: buildmodels.N8nConnectionLanguageModel, Index: 0}
+		connections[mapped.modelNode.Name] = buildmodels.N8nNodeConnections{
+			buildmodels.N8nConnectionLanguageModel: {{link}},
+		}
+	}
 	return buildmodels.N8nWorkflow{
 		Name:        spec.ID,
 		Nodes:       nodes,
-		Connections: buildN8nConnections(spec, triggerName, rootNames),
+		Connections: connections,
 		Settings:    buildmodels.N8nSettings{Timezone: findN8nTimezone(spec, intent)},
 	}
 }
@@ -639,26 +704,12 @@ func sampleOfString(schema designmodels.JSONSchemaSubset) string {
 	return "sample text"
 }
 
-// currentN8nLabelVersion is the format version of n8n/forge_workflow.json.
-const currentN8nLabelVersion = 1
-
-// n8nProductLabel is n8n/forge_workflow.json: which framework and which spec the workflow was made for. It is a file of
-// its own, so workflow.json stays exactly what n8n imports.
-type n8nProductLabel struct {
-	SchemaVersion int    `json:"schema_version"`
-	Framework     string `json:"framework"`
-	SpecID        string `json:"spec_id"`
-	SpecHash      string `json:"spec_hash"`
-}
-
-// writeN8nFiles encodes the files and writes them one by one, the label last: a product that was only half
-// written then carries no new label. A failed write names its path.
-func writeN8nFiles(out types.FileStore, label n8nProductLabel, report buildmodels.N8nCompileReport,
-	workflow buildmodels.N8nWorkflow, mockWorkflow buildmodels.N8nWorkflow) error {
+// writeN8nFiles encodes the three files and writes them in byte order of path; a failed write names its path.
+func writeN8nFiles(out types.FileStore, report buildmodels.N8nCompileReport, workflow buildmodels.N8nWorkflow, mockWorkflow buildmodels.N8nWorkflow) error {
 	files := []struct {
 		path  string
 		value any
-	}{{N8nReportPath, report}, {N8nWorkflowPath, workflow}, {N8nMockWorkflowPath, mockWorkflow}, {N8nLabelPath, label}}
+	}{{N8nReportPath, report}, {N8nWorkflowPath, workflow}, {N8nMockWorkflowPath, mockWorkflow}}
 	for _, file := range files {
 		content, err := json.MarshalIndent(file.value, "", "  ")
 		if err != nil {
@@ -676,8 +727,8 @@ func buildN8nCompileResult(spec *designmodels.WorkflowSpec, specHash string, out
 	return buildmodels.CompileResult{
 		Target:         buildmodels.CompileTargetN8n,
 		OutDirectory:   outDirectory,
-		Files:          []string{N8nReportPath, N8nLabelPath, N8nWorkflowPath, N8nMockWorkflowPath},
-		TemplatedFiles: 4,
+		Files:          []string{N8nReportPath, N8nWorkflowPath, N8nMockWorkflowPath},
+		TemplatedFiles: 3,
 		LLMFiles:       0,
 		LLMOwnedFiles:  []string{},
 		KeptFiles:      []string{},
