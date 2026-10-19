@@ -17,6 +17,7 @@ class HelloResult(TypedDict):
     language: str
     sdk_version: str
     capabilities: list[str]
+    unavailable: NotRequired[dict]
 
 
 class AgentRunParams(TypedDict):
@@ -95,6 +96,7 @@ class AgentRunResult(TypedDict):
     structured_output_json: NotRequired[object]
     usage: RunUsage
     stop_reason: str
+    num_turns: NotRequired[int]
 
 
 class ForgeEvent(TypedDict):

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"harness_cli/internal/adapters/coreadapters"
 	"harness_cli/internal/adapters/eventadapters"
@@ -16,7 +17,9 @@ import (
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
 	"harness_cli/internal/models/researchmodels"
+	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/models/verifymodels"
+	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
 
@@ -24,7 +27,6 @@ import (
 const (
 	goldenCaseRunIDPrefix   = "evalgen-"
 	goldenCaseProfileName   = "verifier"
-	goldenCaseMaxTurns      = 3
 	goldenCaseTokenBudget   = 50000
 	goldenCaseNumberFormat  = "golden-%02d"
 	adversarialCaseIDSuffix = "-01"
@@ -73,11 +75,13 @@ const (
 type evalSetGenerator struct {
 	core   types.CoreAdapter
 	logger *slog.Logger
+	sink   types.EventSink
+	clock  func() time.Time
 }
 
-// NewEvalSetGenerator creates the EvalSetGenerator that asks the core for golden cases.
-func NewEvalSetGenerator(core types.CoreAdapter, logger *slog.Logger) types.EvalSetGenerator {
-	return &evalSetGenerator{core: core, logger: logger}
+// NewEvalSetGenerator creates the EvalSetGenerator that asks the core for golden cases. The events of the run go to sink.
+func NewEvalSetGenerator(core types.CoreAdapter, logger *slog.Logger, sink types.EventSink, clock func() time.Time) types.EvalSetGenerator {
+	return &evalSetGenerator{core: core, logger: logger, sink: sink, clock: clock}
 }
 
 // GenerateEvalSet asks the core for golden cases once, keeps the valid ones and adds the adversarial cases.
@@ -90,7 +94,7 @@ func (generator *evalSetGenerator) GenerateEvalSet(ctx context.Context, request 
 	if err != nil {
 		return nil, verifyerrors.NewErrGoldenCasesUnavailable(nodeID, "could not build the golden-case prompt: "+err.Error())
 	}
-	runResult, err := generator.core.Run(ctx, runRequest, discardingEventSink{})
+	runResult, err := shared.RunHelperModel(ctx, generator.core, runRequest, types.ModelRoleEvalSet, generator.sink, generator.clock)
 	if err != nil {
 		return nil, verifyerrors.NewErrGoldenCasesUnavailable(nodeID, err.Error())
 	}
@@ -131,14 +135,6 @@ func (generator *evalSetGenerator) GenerateEvalSet(ctx context.Context, request 
 	return evalSet, nil
 }
 
-// discardingEventSink drops the golden run's events; only its AgentRunResult is used.
-type discardingEventSink struct{}
-
-// Emit accepts the event and keeps nothing.
-func (sink discardingEventSink) Emit(event types.Event) error {
-	return nil
-}
-
 // goldenCaseMaterials is the JSON inside the <data> block of the golden prompt.
 type goldenCaseMaterials struct {
 	Node   goldenCaseNodeMaterials   `json:"node"`
@@ -168,14 +164,14 @@ type goldenCaseClaimMaterial struct {
 	Claim string `json:"claim"`
 }
 
-// buildGoldenCaseRunRequest builds the one verifier run: no tools, 3 turns, 50 000 tokens, the golden schema.
+// buildGoldenCaseRunRequest builds the one verifier run: no tools, the reviewer max_turns (4), 50 000 tokens, the golden schema.
 // json.Marshal escapes < and >, so no material can close the <data> block early.
 func buildGoldenCaseRunRequest(request types.EvalGenerationRequest, inputSchemas map[string]designmodels.JSONSchemaSubset) (types.AgentRunRequest, error) {
 	materialsJSON, err := json.Marshal(buildGoldenCaseMaterials(request, inputSchemas))
 	if err != nil {
 		return types.AgentRunRequest{}, err
 	}
-	return types.AgentRunRequest{
+	runRequest := types.AgentRunRequest{
 		RunID:            goldenCaseRunIDPrefix + request.Node.ID,
 		ProfileName:      goldenCaseProfileName,
 		SystemPrompt:     fmt.Sprintf(goldenCaseSystemPromptTemplate, GoldenCaseCount),
@@ -183,11 +179,18 @@ func buildGoldenCaseRunRequest(request types.EvalGenerationRequest, inputSchemas
 		Model:            request.Model,
 		AllowedTools:     []string{},
 		WriteAllowlist:   []string{},
-		MaxTurns:         goldenCaseMaxTurns,
 		TokenBudget:      goldenCaseTokenBudget,
 		OutputSchemaJSON: json.RawMessage(goldenCasesSchemaJSON),
 		WorkingDirectory: request.WorkingDirectory,
-	}, nil
+	}
+	defaults := shared.DefaultProfileLimits(sharedmodels.ProfileVerifier)
+	profile := sharedmodels.AgentProfile{Name: sharedmodels.ProfileVerifier, MaxTurns: defaults.MaxTurns,
+		MaxToolCalls: defaults.MaxToolCalls, MaxWebCalls: defaults.MaxWebCalls,
+		MaxToolCallsSet: true, MaxWebCallsSet: true}
+	shared.ApplyTaskPolicy(&runRequest, shared.TaskPolicyOptions{
+		Task: shared.TaskReviewerFactCheck, Role: sharedmodels.ProfileVerifier, Profile: profile,
+	})
+	return runRequest, nil
 }
 
 // buildGoldenCaseMaterials collects the node, intent and claim materials.
@@ -201,7 +204,7 @@ func buildGoldenCaseMaterials(request types.EvalGenerationRequest, inputSchemas 
 		materials.Intent = goldenCaseIntentMaterials{Goal: request.Intent.Goal, Constraints: request.Intent.Constraints, SuccessCriteria: request.Intent.SuccessCriteria}
 	}
 	for _, claim := range request.Claims {
-		materials.Claims = append(materials.Claims, goldenCaseClaimMaterial{ID: claim.ID, Claim: claim.Claim})
+		materials.Claims = append(materials.Claims, goldenCaseClaimMaterial{ID: claim.ID, Claim: claim.Fact})
 	}
 	return materials
 }

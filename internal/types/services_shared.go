@@ -2,6 +2,8 @@ package types
 
 import (
 	"context"
+	"log/slog"
+	"time"
 
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
@@ -30,29 +32,85 @@ type ObservedEventLogService interface {
 	// SetListener replaces the listener; nil stops listening. The listener must be safe to call from any
 	// goroutine, because research facets emit from RunBounded's goroutines.
 	SetListener(listener func(event Event))
+	// AddListener adds a listener next to the others and returns a function that removes it again. The listener
+	// must be safe to call from any goroutine.
+	AddListener(listener func(event Event)) func()
 }
 
 // PhaseService moves the project through its phases. It is used by one goroutine at a time (D23):
-// each method loads, changes and saves state.json, so callers never call it from RunBounded workers.
+// each method loads, changes and saves state.json, so callers never call it from RunBounded workers. The event log
+// calls it under its own lock, while the goroutine that started the workers waits for them.
 type PhaseService interface {
 	// CurrentState returns the saved project state, upgraded to the current version.
 	CurrentState() (*sharedmodels.ProjectState, error)
 	// StartPhase starts a phase, or resumes it when it is already running.
 	StartPhase(phase sharedmodels.ProjectPhase) error
+	// ContinuePhase tells that a running phase goes on, for example in a later Forge process. The saved state stays as
+	// it is; the events get a phase_started when the last command ended the phase with a cancel or a failure.
+	ContinuePhase(phase sharedmodels.ProjectPhase) error
 	// RecordGate saves one gate decision for a running phase.
 	RecordGate(gate sharedmodels.GateRecord) error
 	// CompletePhase marks a running phase passed once its gate is approved for this run.
 	CompletePhase(phase sharedmodels.ProjectPhase) error
 	// BlockPhase stops a running phase with a reason.
 	BlockPhase(phase sharedmodels.ProjectPhase, reason string) error
+	// CancelPhase stops a running phase like BlockPhase, because the user cancelled it. The events then say cancelled
+	// instead of failed, without reading the reason.
+	CancelPhase(phase sharedmodels.ProjectPhase, reason string) error
 	// AddBuildCost adds an amount in US dollars to the project's build cost. isEstimate marks a list price.
 	AddBuildCost(costUSD float64, isEstimate bool) error
 	// AddUnknownCostTokens adds the tokens (0 or more) of a run whose cost is unknown, so status shows them instead of $0.
 	AddUnknownCostTokens(tokens int) error
+	// AddCodexUsage counts one Codex call and its tokens (0 or more). Codex has no price, so no cost changes.
+	AddCodexUsage(tokens int) error
 	// AppendAudit adds one entry to .forge/audit.jsonl.
 	AppendAudit(entry sharedmodels.AuditEntry) error
 	// ListAudit returns every audit entry, oldest first.
 	ListAudit() ([]sharedmodels.AuditEntry, error)
+}
+
+// PhaseRunReporter makes sure that every phase_started event gets its phase_finished event, also when a command or a tool
+// call stops in the middle of a phase. It changes no saved phase: state.json keeps "running", so the phase can go on.
+type PhaseRunReporter interface {
+	// EndRun tells how a command or a tool call ended. A phase it started and left open is reported as cancelled or
+	// failed. A phase that waits for the user stays open.
+	EndRun(ctx context.Context, runError error)
+	// KeepPhaseOpen is called before a phase is tried several times. Until EndKeptPhase, a failed try saves the state as
+	// always, but the phase does not end in the events.
+	KeepPhaseOpen(phase sharedmodels.ProjectPhase)
+	// EndKeptPhase is called after the last try and sends its failed end. After a pass there is nothing left to send,
+	// and after a cancel EndRun ends the phase.
+	EndKeptPhase(ctx context.Context)
+	// AddCandidate makes the next EndRun also end the phases of a candidate project, which keeps its own event log.
+	AddCandidate(candidate PhaseRunReporter)
+}
+
+// HeartbeatBeat is one heartbeat: the current label and how many silent seconds passed.
+type HeartbeatBeat struct {
+	Label          string
+	ElapsedSeconds int64
+}
+
+// Heartbeat tells when Forge should say what it is working on after a silence. It starts no goroutine: the caller
+// asks Due on its own tick. While a question waits for the user no heartbeat is due.
+type Heartbeat interface {
+	// Start begins a new piece of work with its first label.
+	Start(label string)
+	// NoteEvent notes one event: it resets the silent time and takes the label of a progress event. A wait for the
+	// user pauses the heartbeat until it ends.
+	NoteEvent(event Event)
+	// Stop ends the heartbeat; Start begins again later.
+	Stop()
+	// SetWaiting pauses the heartbeat while Forge waits for the user, and resumes the silent time afterwards.
+	SetWaiting(waiting bool)
+	// Due returns a beat when 15 silent seconds passed, and false otherwise.
+	Due() (HeartbeatBeat, bool)
+}
+
+// EventEmittingPhaseService is a PhaseService that reports its phases as events.
+type EventEmittingPhaseService interface {
+	PhaseService
+	PhaseRunReporter
 }
 
 // LoginService keeps the user's own OpenRouter API key. Forge has no shared key: every model call uses the key
@@ -72,6 +130,83 @@ type LoginService interface {
 	// (unsigned, edited or unreadable) and config.json has none: login then asks no framework question and saves only
 	// the key and the model. The framework is settled when the contract is signed (D89).
 	FrameworkSettledAtSigning() bool
+}
+
+// SetupCheckItem is one thing that must be ready before Forge accepts a request.
+type SetupCheckItem struct {
+	Name   string `json:"name"`   // openrouter_key | helper_folder | node | helper_sdk | product_runtime
+	Status string `json:"status"` // ok | missing | wrong_version | not_needed | unknown
+	Found  string `json:"found"`
+	Needed string `json:"needed"`
+	Fix    string `json:"fix"` // one command, or one sentence
+}
+
+// Names and statuses of the setup check items.
+const (
+	SetupItemOpenRouterKey  = "openrouter_key"
+	SetupItemHelperFolder   = "helper_folder"
+	SetupItemNode           = "node"
+	SetupItemHelperSDK      = "helper_sdk"
+	SetupItemProductRuntime = "product_runtime"
+
+	SetupStatusOK           = "ok"
+	SetupStatusMissing      = "missing"
+	SetupStatusWrongVersion = "wrong_version"
+	SetupStatusNotNeeded    = "not_needed"
+	SetupStatusUnknown      = "unknown"
+)
+
+// NodeVersionChecker checks that node is installed and at least the version Forge builds for.
+type NodeVersionChecker interface {
+	// CheckNodeVersion returns the version text on success, or ErrNodeNotInstalled, ErrNodeTooOld or
+	// ErrNodeVersionUnreadable from compile-target.
+	CheckNodeVersion(ctx context.Context) (string, error)
+}
+
+// HelperEnvironment describes the configured AI helper for the setup check. It starts the helper without an
+// OpenRouter key, so the check calls no model.
+type HelperEnvironment interface {
+	// Core returns sidecar-ts, sidecar-py, scripted, or "" when the setting is unusable.
+	Core() string
+	// Language returns typescript or python.
+	Language() string
+	// EntryPath returns the file that must exist before the helper can start.
+	EntryPath() (string, error)
+	// EntryExists reports whether the helper entry file exists.
+	EntryExists() (bool, error)
+	// Folder returns the helper folder that holds package.json / pyproject.toml.
+	Folder() (string, error)
+	// PinnedSDKVersion returns the SDK version this Forge pins for the helper.
+	PinnedSDKVersion() string
+	// VenvReady reports whether the Python helper has its own .venv; true for the TypeScript helper.
+	VenvReady() bool
+	// RepairCommand returns the full command that installs the helper's SDK.
+	RepairCommand() (string, error)
+	// ReadHello starts the helper without an OpenRouter key, reads its hello answer within timeout and stops it.
+	ReadHello(ctx context.Context, timeout time.Duration) (HelloResult, error)
+}
+
+// SetupCheckDependencies are what SetupCheckService calls.
+type SetupCheckDependencies struct {
+	LoginService   LoginService
+	PythonFinder   PythonFinder
+	NodeChecker    NodeVersionChecker
+	Helper         HelperEnvironment
+	ProcessRunner  ProcessRunner
+	ProgramCommand string // full path of the running program used in fix commands
+	// HelperTimeout is how long the helper hello check may take; 0 means SetupHelperTimeout (10s).
+	HelperTimeout time.Duration
+	Logger        *slog.Logger
+}
+
+// SetupCheckService checks that this computer is ready before Forge accepts a request.
+type SetupCheckService interface {
+	// Check returns every item in order and never stops at the first problem.
+	Check(ctx context.Context) []SetupCheckItem
+	// CanRepairHelper reports whether npm ci can run in the helper folder now.
+	CanRepairHelper() bool
+	// RepairHelper runs npm ci in the helper folder. The caller has already asked the user.
+	RepairHelper(ctx context.Context) error
 }
 
 // Where a found framework came from (FrameworkFinding.Source).
@@ -144,13 +279,35 @@ type ToolGateService interface {
 }
 
 // EventLogService is the EventSink every run writes to. It logs events, keeps session records and adds build cost.
-// It is used by one goroutine at a time; callers that fan out buffer events per worker and forward them afterwards.
+// It is the only writer of events.jsonl: it gives every event its number, phase and elapsed time. Workers may emit in
+// parallel.
 type EventLogService interface {
 	EventSink
+	EventAppender
+	OpenPhaseFinder
 	// ListEvents returns the events of one run in file order (every event when runID is blank).
 	ListEvents(runID string) ([]Event, error)
 	// FindSession returns the saved record of one agent session.
 	FindSession(sessionID string) (*SessionRecord, error)
+}
+
+// OpenPhase is a phase that has a phase_started event without its phase_finished event.
+type OpenPhase struct {
+	Phase     string
+	StartedAt time.Time
+}
+
+// OpenPhaseFinder tells which phases are open. The saved event log answers, so a phase that an earlier Forge process
+// started is found too.
+type OpenPhaseFinder interface {
+	// FindOpenPhases returns the open phases in the order they started. A log that cannot be read has none.
+	FindOpenPhases() []OpenPhase
+}
+
+// EventAppender stores an event of a run that another program recorded. It counts no session and no cost.
+type EventAppender interface {
+	// AppendEvent gives the event its number and writes it as one line.
+	AppendEvent(event Event) error
 }
 
 // CostService prices model usage and projects a workflow's monthly run cost. It does no I/O and no logging.
@@ -243,6 +400,8 @@ type BuildCostRecorder interface {
 	AddBuildCost(costUSD float64, isEstimate bool) error
 	// AddUnknownCostTokens records the tokens of a run whose price is unknown.
 	AddUnknownCostTokens(tokens int) error
+	// AddCodexUsage counts one Codex call and its tokens.
+	AddCodexUsage(tokens int) error
 }
 
 // EventRedactor removes secrets from event text. S13 supplies the real one through wiring.

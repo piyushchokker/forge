@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sort"
 
+	"harness_cli/internal/adapters/prompteradapters"
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/types"
@@ -169,10 +170,26 @@ type disclosingPrompter struct {
 	backup      previousRecordBackup
 }
 
+// AsksPerson says what the inner prompter says.
+func (prompter *disclosingPrompter) AsksPerson() bool {
+	return prompteradapters.AsksPerson(prompter.inner)
+}
+
 // Ask passes every question on; the pick question gets the data text and its answer is recorded.
+// Accepting a one-variant design records that variant before the inner pick runs.
 func (prompter *disclosingPrompter) Ask(question sharedmodels.Question) (sharedmodels.Answer, error) {
-	if question.ID != pickQuestionIdentifier {
+	if question.ID != pickQuestionIdentifier && question.ID != singleActionIdentifier {
 		return prompter.inner.Ask(question)
+	}
+	if question.ID == singleActionIdentifier {
+		answer, err := prompter.inner.Ask(question)
+		if err != nil {
+			return answer, err
+		}
+		if len(answer.Values) > 0 && answer.Values[0] == singleActionAccept {
+			return answer, prompter.recordLetter(designmodels.VariantLetterA)
+		}
+		return answer, nil
 	}
 	describedQuestion, err := prompter.describeOptions(question)
 	if err != nil {
@@ -205,7 +222,11 @@ func (prompter *disclosingPrompter) recordAnswer(answer sharedmodels.Answer) err
 	if len(answer.Values) == 0 || !isVariantLetter(answer.Values[0]) {
 		return nil
 	}
-	letter := answer.Values[0]
+	return prompter.recordLetter(answer.Values[0])
+}
+
+// recordLetter describes, guards and saves the record of one variant letter.
+func (prompter *disclosingPrompter) recordLetter(letter string) error {
 	service := prompter.service
 	record, err := service.dataHandling.DescribeVariant(letter)
 	if err != nil {

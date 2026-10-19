@@ -7,6 +7,7 @@ import (
 	"harness_cli/internal/adapters/eventadapters"
 	"harness_cli/internal/apperrors/verifyerrors"
 	"harness_cli/internal/models/sharedmodels"
+	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
 
@@ -17,11 +18,13 @@ const coreJudgeSystemPrompt = "You are Forge's judge. You have no tools and no h
 type coreJudgeAdapter struct {
 	core         types.CoreAdapter
 	judgeProfile sharedmodels.AgentProfile
+	sink         types.EventSink
 }
 
-// NewCoreJudgeAdapter returns a judge that asks the agent core in a fresh context with no tools.
-func NewCoreJudgeAdapter(core types.CoreAdapter, judgeProfile sharedmodels.AgentProfile) types.JudgeAdapter {
-	return &coreJudgeAdapter{core: core, judgeProfile: judgeProfile}
+// NewCoreJudgeAdapter returns a judge that asks the agent core in a fresh context with no tools. The events of its
+// runs go to sink, so the log has them and the cost of the judge is counted.
+func NewCoreJudgeAdapter(core types.CoreAdapter, judgeProfile sharedmodels.AgentProfile, sink types.EventSink) types.JudgeAdapter {
+	return &coreJudgeAdapter{core: core, judgeProfile: judgeProfile, sink: sink}
 }
 
 // Judge asks the core for one verdict.
@@ -43,7 +46,7 @@ func (adapter *coreJudgeAdapter) Judge(ctx context.Context, request types.JudgeR
 	defer removeJudgeFolder(folder)
 
 	// 3. Run the core once, with no tools and no resumed session.
-	runResult, err := adapter.core.Run(ctx, adapter.buildRunRequest(request, prompt, folder), discardEventSink{})
+	runResult, err := adapter.core.Run(ctx, adapter.buildRunRequest(request, prompt, folder), adapter.sink)
 	if err != nil {
 		return types.JudgeResult{}, err
 	}
@@ -65,7 +68,7 @@ func (adapter *coreJudgeAdapter) buildRunRequest(request types.JudgeRequest, pro
 	if model == "" {
 		model = adapter.judgeProfile.Model
 	}
-	return types.AgentRunRequest{
+	runRequest := types.AgentRunRequest{
 		RunID:            request.RunID,
 		ProfileName:      adapter.judgeProfile.Name,
 		SystemPrompt:     coreJudgeSystemPrompt,
@@ -73,12 +76,15 @@ func (adapter *coreJudgeAdapter) buildRunRequest(request types.JudgeRequest, pro
 		Model:            model,
 		AllowedTools:     []string{},
 		WriteAllowlist:   []string{},
-		MaxTurns:         adapter.judgeProfile.MaxTurns,
 		TokenBudget:      adapter.judgeProfile.TokenBudget,
 		OutputSchemaJSON: request.OutputSchemaJSON,
 		ResumeSessionID:  "",
 		WorkingDirectory: folder,
 	}
+	shared.ApplyTaskPolicy(&runRequest, shared.TaskPolicyOptions{
+		Task: shared.TaskReviewerFactCheck, Role: sharedmodels.ProfileJudge, Profile: adapter.judgeProfile,
+	})
+	return runRequest
 }
 
 // guardCoreVerdict checks that the run completed and gave one JSON object.
@@ -89,13 +95,5 @@ func guardCoreVerdict(runResult types.AgentRunResult) error {
 	if !eventadapters.IsJSONObject(runResult.StructuredOutputJSON) {
 		return verifyerrors.NewErrJudgeVerdictInvalid(coreJudgeName, "the run gave no structured output that is a JSON object")
 	}
-	return nil
-}
-
-// discardEventSink drops every event: JudgeAdapter.Judge has no sink, so the usage travels in JudgeResult.
-type discardEventSink struct{}
-
-// Emit drops the event.
-func (sink discardEventSink) Emit(event types.Event) error {
 	return nil
 }

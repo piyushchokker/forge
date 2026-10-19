@@ -226,14 +226,15 @@ func waveEightFileHash(t *testing.T, path string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(content))
 }
 
-// S63 T33 (R01, R33, R35; spec T08): a deployed project goes through update, check and abort on the real binary.
-func TestUpdateFlowOnRealBinary(t *testing.T) {
-	workingDirectory := t.TempDir()
+// waveEightDeployedProjectWithProposal deploys an accepted project, marks it live and scripts the architect and the
+// builder of one `forge update`. It returns the environment of the project.
+func waveEightDeployedProjectWithProposal(t *testing.T, workingDirectory string) []string {
+	t.Helper()
+
 	environment := append(waveSevenAcceptedProject(t, workingDirectory), "FORGE_DEPLOYER=fake")
 	waveEightScriptUnchangedRecheck(t, workingDirectory)
 	waveFiveRunExpecting(t, workingDirectory, environment, 0, "deploy")
 	waveEightMarkDeploymentLive(t, workingDirectory)
-	originalSpecHash := waveEightFileHash(t, filepath.Join(workingDirectory, ".forge", "spec.yaml"))
 	newSpec := waveSixBuildableSpec(t)
 	for nodeIndex := range newSpec.Nodes {
 		if newSpec.Nodes[nodeIndex].ID == "draft" {
@@ -246,6 +247,14 @@ func TestUpdateFlowOnRealBinary(t *testing.T) {
 		entries = append(entries, waveEightBuilderEntry(node.id, node.kind, node.bodyTS, "sess-update-"+node.id, 0))
 	}
 	waveEightAppendCoreEntries(t, workingDirectory, entries...)
+	return environment
+}
+
+// S63 T33 (R01, R33, R35; spec T08): a deployed project goes through update, check and abort on the real binary.
+func TestUpdateFlowOnRealBinary(t *testing.T) {
+	workingDirectory := t.TempDir()
+	environment := waveEightDeployedProjectWithProposal(t, workingDirectory)
+	originalSpecHash := waveEightFileHash(t, filepath.Join(workingDirectory, ".forge", "spec.yaml"))
 
 	standardOutput, errorOutput, exitCode := runForgeWithEnvironment(t, workingDirectory, environment, "update", "also post to LinkedIn")
 
@@ -354,7 +363,7 @@ func waveEightSeedClaimPage(t *testing.T, workingDirectory string, pageText stri
 // waveEightResearcherEntry is the scripted researcher answer for one claim of facet platform that cites the seeded page.
 func waveEightResearcherEntry(claimText string, quote string) map[string]any {
 	answer := map[string]any{"facet": "platform", "claims": []any{map[string]any{
-		"claim": claimText, "level": "must", "applies_to": []string{"publish"},
+		"fact": claimText, "meaning": "Use this rule in the workflow", "level": "must", "applies_to": []string{"publish"},
 		"sources": []any{map[string]any{"url": waveEightQuoteURL, "quote": quote,
 			"published": time.Now().UTC().Format("2006-01"), "primary": true}},
 	}}}
@@ -380,7 +389,7 @@ func TestClaimsRecheckConfirmsAStaleClaimWithScriptedCore(t *testing.T) {
 	}
 	waveEightSeedClaimPage(t, workingDirectory, "Rate limits. "+waveEightOldQuote+". Other text.")
 	script := map[string]any{"schema_version": 1,
-		"core":  []any{waveEightResearcherEntry(claims[0].Claim, waveEightOldQuote)},
+		"core":  []any{waveEightResearcherEntry(claims[0].Fact, waveEightOldQuote)},
 		"judge": []any{waveEightQuoteJudgeEntry()}}
 	encoded, err := json.Marshal(script)
 	if err != nil {
@@ -662,7 +671,7 @@ func waveEightScriptUnchangedRecheck(t *testing.T, workingDirectory string) {
 
 	waveEightSeedClaimPage(t, workingDirectory, "Rate limits. "+waveEightOldQuote+". Other text.")
 	waveEightAppendCoreEntries(t, workingDirectory,
-		waveEightResearcherEntry(testutil.NewXPostingClaims()[0].Claim, waveEightOldQuote))
+		waveEightResearcherEntry(testutil.NewXPostingClaims()[0].Fact, waveEightOldQuote))
 	waveEightPrependJudgeEntry(t, workingDirectory, waveEightQuoteJudgeEntry())
 }
 

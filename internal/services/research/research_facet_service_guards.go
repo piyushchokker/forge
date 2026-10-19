@@ -320,10 +320,13 @@ func checkFacetClaimsOutput(output facetClaimsOutput, askedFacet string) string 
 	return ""
 }
 
-// CheckFacetClaim checks one claim: text, level, sources, then applies_to.
+// CheckFacetClaim checks one claim: fact, meaning, level, sources, then applies_to.
 func CheckFacetClaim(claim types.FacetClaimOutput, path string) string {
-	if !researchRuneCountWithin(claim.Claim, maxFacetClaimRunes) {
-		return fmt.Sprintf("%s.claim: must be 1 to %d characters", path, maxFacetClaimRunes)
+	if !researchRuneCountWithin(claim.Fact, maxFacetClaimRunes) {
+		return fmt.Sprintf("%s.fact: must be 1 to %d characters", path, maxFacetClaimRunes)
+	}
+	if !researchRuneCountWithin(claim.Meaning, maxFacetClaimRunes) {
+		return fmt.Sprintf("%s.meaning: must be 1 to %d characters", path, maxFacetClaimRunes)
 	}
 	if !ResearchListHas([]string{researchmodels.ClaimLevelMust, researchmodels.ClaimLevelShould, researchmodels.ClaimLevelCould, researchmodels.ClaimLevelInfo}, claim.Level) {
 		return fmt.Sprintf("%s.level: %q is not must, should, could or info", path, claim.Level)
@@ -396,4 +399,34 @@ func facetRunStopFailure(stopReason string) (string, string) {
 		failureCode = coreadapters.StopReasonError
 	}
 	return failureCode, "stopped at " + stopReason
+}
+
+// GuardFrameworkPythonExists makes sure the picked framework has a Python, or a yes to download one. It calls no model. A
+// framework that does not run on Python, or a nil guard, passes.
+func GuardFrameworkPythonExists(ctx context.Context, pythonGuard types.ProductPythonGuard, intent *intakemodels.IntentContract, prompter types.Prompter) error {
+	if pythonGuard == nil {
+		return nil
+	}
+	framework, err := intake.FrameworkOf(intent)
+	if err != nil {
+		return err
+	}
+	if !intake.IsPythonFamilyFramework(framework) {
+		return nil
+	}
+	return pythonGuard.GuardPythonCanBeUsed(ctx, framework, prompter)
+}
+
+// GuardResearchCanStart is the same check for callers that start the phase themselves. They call it before StartPhase
+// and ResetFacets, so a missing Python never throws away research that was already paid for.
+func GuardResearchCanStart(ctx context.Context, pythonGuard types.ProductPythonGuard, intentService types.IntentService, prompter types.Prompter) error {
+	if pythonGuard == nil {
+		return nil
+	}
+	intent, err := intentService.GetIntent()
+	if err != nil {
+		// Not lost: StartPhase, which comes next, says better why there is no intent yet, and the caller loads it again.
+		return nil //nolint:nilerr // the next steps report it
+	}
+	return GuardFrameworkPythonExists(ctx, pythonGuard, intent, prompter)
 }
