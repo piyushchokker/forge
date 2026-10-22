@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"strings"
 
+	"harness_cli/internal/assets"
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
 	"harness_cli/internal/models/sharedmodels"
+	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
@@ -33,6 +35,9 @@ func BuildNodePrompt(input types.NodePromptInput) string {
 		"other nodes, new requirements and files outside this node", "a missing input value",
 		"JSON with the node_body object that matches the schema")
 	var prompt strings.Builder
+	framework := inputFramework(input.Intent)
+	prompt.WriteString(shared.ProductLine(framework) + "\n")
+	prompt.WriteString(assets.FrameworkPage(framework))
 	fmt.Fprintf(&prompt, "Write the body of workflow node %q (kind %s). Return only the node_body JSON object.\n", input.Node.ID, input.Node.Kind)
 	prompt.WriteString(builderPromptRulesLine)
 	writeForgeDataBlock(&prompt, "node", nodeDefinitionText(input.Node))
@@ -49,6 +54,14 @@ func BuildNodePrompt(input types.NodePromptInput) string {
 		writeForgeDataBlock(&prompt, "answer_problem", input.AnswerProblem)
 	}
 	return shared.PrependTaskCard(card, prompt.String())
+}
+
+// inputFramework returns the framework of the contract, or typescript when there is no contract in a test.
+func inputFramework(intent *intakemodels.IntentContract) string {
+	if framework, err := intake.FrameworkOf(intent); err == nil {
+		return framework
+	}
+	return "typescript"
 }
 
 // writeForgeDataBlock writes one named data block on its own line, with every closing tag inside escaped.

@@ -17,6 +17,7 @@ import (
 	"harness_cli/internal/assets"
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/sharedmodels"
+	"harness_cli/internal/services/shared"
 	"harness_cli/internal/testutil"
 )
 
@@ -28,9 +29,9 @@ func designTestIndiaClock() time.Time {
 	return testutil.FixedTime.In(time.FixedZone("IST", 5*3600+30*60))
 }
 
-// T05 (R01, E01, E-01): a count other than 2 or 3 is ErrInvalidInput "variants" before the phase is touched.
-func TestProposeVariantsRejectsCountsOtherThanTwoOrThree(t *testing.T) {
-	for _, count := range []int{0, 1, 4, -1} {
+// T05, T1 (R01, E01, E-01): a count other than 1 to 3 is ErrInvalidInput "variants" before the phase is touched.
+func TestProposeVariantsRejectsCountsOutsideOneToThree(t *testing.T) {
+	for _, count := range []int{0, 4, -1} {
 		t.Run("ProposeVariants", func(t *testing.T) {
 			harness := newDesignTestHarness(t)
 
@@ -336,7 +337,7 @@ func TestProposeVariantsForksTheBaseSessionOncePerVariantInLetterOrder(t *testin
 		if !bytes.Equal(request.OutputSchemaJSON, assets.VariantProposalSchemaJSON) {
 			t.Errorf("variant %s: expected the proposal schema asset as output schema", letter)
 		}
-		expectedFirstLine := "variant: " + letter + " · style: " + designTestStyleOf(letter)
+		expectedFirstLine := shared.ProductLine("typescript") + "\n" + assets.FrameworkPage("typescript") + "variant: " + letter + " · style: " + designTestStyleOf(letter)
 		_, afterCard, hasCard := strings.Cut(request.Prompt, "\n\n")
 		if !hasCard || !strings.HasPrefix(request.Prompt, "TASK: plan_design:") || !strings.HasPrefix(afterCard, expectedFirstLine+"\n") {
 			t.Errorf("variant %s: expected the task card then %q, got %q", letter, expectedFirstLine, request.Prompt)
@@ -346,11 +347,14 @@ func TestProposeVariantsForksTheBaseSessionOncePerVariantInLetterOrder(t *testin
 		if request.ProfileName != sharedmodels.ProfileArchitect || request.Model != profile.Model || request.SystemPrompt != designTestSystemPrompt {
 			t.Errorf("expected the architect profile, model and prompt, got %q %q %q", request.ProfileName, request.Model, request.SystemPrompt)
 		}
-		if strings.Join(request.AllowedTools, ",") != strings.Join(profile.AllowedTools, ",") || strings.Join(request.WriteAllowlist, ",") != strings.Join(profile.WriteAllowlist, ",") {
-			t.Errorf("expected the profile's tools and allowlist, got %v and %v", request.AllowedTools, request.WriteAllowlist)
+		if len(request.AllowedTools) != 0 || strings.Join(request.WriteAllowlist, ",") != strings.Join(profile.WriteAllowlist, ",") {
+			t.Errorf("expected no tools and the profile's allowlist, got %v and %v", request.AllowedTools, request.WriteAllowlist)
 		}
-		if request.MaxTurns != profile.MaxTurns || request.TokenBudget != profile.TokenBudget {
-			t.Errorf("expected the profile's limits, got %d and %d", request.MaxTurns, request.TokenBudget)
+		if request.MaxTurns != 5 || request.TokenBudget != profile.TokenBudget {
+			t.Errorf("expected 5 max turns (3 rounds + 2) and the profile's budget, got %d and %d", request.MaxTurns, request.TokenBudget)
+		}
+		if request.ToolBudget == nil {
+			t.Errorf("expected a tool budget on the design request")
 		}
 		if request.WorkingDirectory != designTestWorkingDirectory {
 			t.Errorf("expected the working directory %q unchanged, got %q", designTestWorkingDirectory, request.WorkingDirectory)

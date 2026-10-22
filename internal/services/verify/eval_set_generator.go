@@ -17,6 +17,7 @@ import (
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
 	"harness_cli/internal/models/researchmodels"
+	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/models/verifymodels"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
@@ -26,7 +27,6 @@ import (
 const (
 	goldenCaseRunIDPrefix   = "evalgen-"
 	goldenCaseProfileName   = "verifier"
-	goldenCaseMaxTurns      = 3
 	goldenCaseTokenBudget   = 50000
 	goldenCaseNumberFormat  = "golden-%02d"
 	adversarialCaseIDSuffix = "-01"
@@ -170,7 +170,7 @@ type goldenCaseClaimMaterial struct {
 	Claim string `json:"claim"`
 }
 
-// buildGoldenCaseRunRequest builds the one verifier run: no tools, 3 turns, 50 000 tokens, the golden schema.
+// buildGoldenCaseRunRequest builds the one verifier run: no tools, the reviewer max_turns (4), 50 000 tokens, the golden schema.
 // json.Marshal escapes < and >, so no material can close the <data> block early.
 func buildGoldenCaseRunRequest(request types.EvalGenerationRequest, inputSchemas map[string]designmodels.JSONSchemaSubset) (types.AgentRunRequest, error) {
 	materialsJSON, err := json.Marshal(buildGoldenCaseMaterials(request, inputSchemas))
@@ -184,7 +184,7 @@ func buildGoldenCaseRunRequest(request types.EvalGenerationRequest, inputSchemas
 	card := shared.BuildTaskCardForIntent("small_function: write golden eval cases for one llm node", shared.FrameworkForTaskCard(request.Intent, framework),
 		request.Intent, "other nodes, new requirements and extra cases", "an input the node schema cannot describe",
 		"JSON with the cases array that matches the schema")
-	return types.AgentRunRequest{
+	runRequest := types.AgentRunRequest{
 		RunID:            goldenCaseRunIDPrefix + request.Node.ID,
 		ProfileName:      goldenCaseProfileName,
 		SystemPrompt:     fmt.Sprintf(goldenCaseSystemPromptTemplate, GoldenCaseCount),
@@ -192,11 +192,18 @@ func buildGoldenCaseRunRequest(request types.EvalGenerationRequest, inputSchemas
 		Model:            request.Model,
 		AllowedTools:     []string{},
 		WriteAllowlist:   []string{},
-		MaxTurns:         goldenCaseMaxTurns,
 		TokenBudget:      goldenCaseTokenBudget,
 		OutputSchemaJSON: json.RawMessage(goldenCasesSchemaJSON),
 		WorkingDirectory: request.WorkingDirectory,
-	}, nil
+	}
+	defaults := shared.DefaultProfileLimits(sharedmodels.ProfileVerifier)
+	profile := sharedmodels.AgentProfile{Name: sharedmodels.ProfileVerifier, MaxTurns: defaults.MaxTurns,
+		MaxToolCalls: defaults.MaxToolCalls, MaxWebCalls: defaults.MaxWebCalls,
+		MaxToolCallsSet: true, MaxWebCallsSet: true}
+	shared.ApplyTaskPolicy(&runRequest, shared.TaskPolicyOptions{
+		Task: shared.TaskReviewerFactCheck, Role: sharedmodels.ProfileVerifier, Profile: profile,
+	})
+	return runRequest, nil
 }
 
 // buildGoldenCaseMaterials collects the node, intent and claim materials.
@@ -210,7 +217,7 @@ func buildGoldenCaseMaterials(request types.EvalGenerationRequest, inputSchemas 
 		materials.Intent = goldenCaseIntentMaterials{Goal: request.Intent.Goal, Constraints: request.Intent.Constraints, SuccessCriteria: request.Intent.SuccessCriteria}
 	}
 	for _, claim := range request.Claims {
-		materials.Claims = append(materials.Claims, goldenCaseClaimMaterial{ID: claim.ID, Claim: claim.Claim})
+		materials.Claims = append(materials.Claims, goldenCaseClaimMaterial{ID: claim.ID, Claim: claim.Fact})
 	}
 	return materials
 }

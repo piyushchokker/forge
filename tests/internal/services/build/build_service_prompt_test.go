@@ -7,8 +7,10 @@ import (
 	build "harness_cli/internal/services/build"
 	"harness_cli/internal/types"
 
+	"harness_cli/internal/assets"
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/sharedmodels"
+	"harness_cli/internal/services/shared"
 	"harness_cli/internal/testutil"
 )
 
@@ -74,8 +76,9 @@ func TestBuildNodePromptQuotesEveryInputAsData(t *testing.T) {
 		if !strings.HasPrefix(prompt, "TASK: small_function: write the body of workflow node draft") || !strings.Contains(prompt, "FRAMEWORK: ") || !strings.Contains(prompt, "THE USER ASKED FOR:") {
 			t.Errorf("expected the task card first, got %q", prompt[:min(len(prompt), 300)])
 		}
+		expectedPrefix := shared.ProductLine("typescript") + "\n" + assets.FrameworkPage("typescript") + buildPromptFixedInstruction
 		_, promptAfterCard, hasCard := strings.Cut(prompt, "\n\n")
-		if !hasCard || !strings.HasPrefix(promptAfterCard, buildPromptFixedInstruction) {
+		if !hasCard || !strings.HasPrefix(promptAfterCard, expectedPrefix) {
 			t.Errorf("expected the fixed instruction after the card, got %q", promptAfterCard[:min(len(promptAfterCard), 300)])
 		}
 		prompt = promptAfterCard
@@ -133,7 +136,8 @@ func TestBuildNodePromptQuotesEveryInputAsData(t *testing.T) {
 			t.Errorf("expected an output_schema block of {} for a node without out.schema, got %q (present %v)", schemaText, present)
 		}
 		_, promptAfterCard, hasCard := strings.Cut(prompt, "\n\n")
-		if !hasCard || !strings.HasPrefix(prompt, "TASK: small_function: write the body of workflow node guard") || !strings.HasPrefix(promptAfterCard, `Write the body of workflow node "guard" (kind check).`) {
+		expectedPrefix := shared.ProductLine("typescript") + "\n" + assets.FrameworkPage("typescript") + `Write the body of workflow node "guard" (kind check).`
+		if !hasCard || !strings.HasPrefix(prompt, "TASK: small_function: write the body of workflow node guard") || !strings.HasPrefix(promptAfterCard, expectedPrefix) {
 			t.Errorf("unexpected instruction %q", prompt[:min(len(prompt), 250)])
 		}
 	})

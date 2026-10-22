@@ -39,10 +39,10 @@ func Execute(arguments []string) int {
 		return sharedcommands.PrintErrorAndGetExitCode(os.Stderr, err)
 	}
 
-	// Ctrl-C (SIGINT) and SIGTERM cancel the command's context, so phases end with their cancelled error (exit 10)
-	// and clean up instead of the process dying mid-write (D1351). After the first signal the default handling is
-	// back, so a second Ctrl-C still stops a command that does not answer.
-	signalContext, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Ctrl-C (SIGINT), SIGTERM and SIGHUP (the terminal closed) cancel the command's context, so phases end with
+	// their cancelled error (exit 10) and clean up instead of the process dying mid-write (D1351). After the first
+	// signal the default handling is back, so a second Ctrl-C still stops a command that does not answer.
+	signalContext, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stopSignals()
 	context.AfterFunc(signalContext, stopSignals)
 	return RunAndClose(signalContext, application, arguments, os.Stdout, os.Stderr)
@@ -74,7 +74,7 @@ func RunAndClose(ctx context.Context, application *app.App, arguments []string, 
 // command leaves open, for example after Ctrl-C, gets its end in the event log here, for every command.
 func executeRootCommand(ctx context.Context, application *app.App, arguments []string, standardOutput io.Writer, errorOutput io.Writer) error {
 	heartbeatContext, stopHeartbeat := startInternalCommandHeartbeat(ctx, application, arguments, errorOutput)
-	rootCommand := NewRootCommand(application)
+	rootCommand := NewRootCommand(application) //nolint:contextcheck // Cobra passes ExecuteContext's context to RunE.
 	rootCommand.SetArgs(arguments)
 	rootCommand.SetOut(standardOutput)
 	rootCommand.SetErr(errorOutput)

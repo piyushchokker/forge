@@ -29,6 +29,7 @@ func (host *difficultyTestHost) MemoryService() types.MemoryService { return nil
 func (host *difficultyTestHost) ReflectionIsDue() bool              { return false }
 func (host *difficultyTestHost) ClearConversation()                 {}
 func (host *difficultyTestHost) OpenLogin()                         {}
+func (host *difficultyTestHost) RunSetupCheck()                     {}
 func (host *difficultyTestHost) SetDifficulty(number int) error {
 	host.number = number
 	host.setCalls = append(host.setCalls, number)

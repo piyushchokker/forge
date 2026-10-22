@@ -458,7 +458,8 @@ type buildServiceFixture struct {
 	l1Runner              *buildServiceFakeL1Runner
 	coreAdapter           *buildServiceFakeCoreAdapter
 	exportService         *buildServiceFakeExportService
-	secretEnvFileService  types.SecretEnvFileService // nil by default: the build writes no secret files
+	environmentService    types.ProductEnvironmentService // nil by default: nothing is prepared
+	secretEnvFileService  types.SecretEnvFileService      // nil by default: the build writes no secret files
 	eventSink             *testutil.RecordingEventSink
 	memoryStore           *storage.MemoryFileStore
 	recordingStore        *nodeBodyRecordingFileStore
@@ -521,20 +522,21 @@ func newBuildServiceFixture(t *testing.T, spec *designmodels.WorkflowSpec) *buil
 // run builds the real service on the fixture's fakes and runs one build.
 func (fixture *buildServiceFixture) run() (buildmodels.BuildResult, error) {
 	dependencies := types.BuildDependencies{
-		PhaseService:          fixture.phaseService,
-		SpecService:           fixture.specService,
-		IntentService:         fixture.intentService,
-		ProfileService:        fixture.profileService,
-		CompileService:        fixture.compileService,
-		TestGenerationService: fixture.testGenerationService,
-		L1RunnerService:       fixture.l1Runner,
-		CoreAdapter:           fixture.coreAdapter,
-		EventSink:             fixture.eventSink,
-		EventRunID:            func() string { return "run-build-progress" },
-		ProjectFileStore:      fixture.projectStore,
-		DeploymentRepository:  deployrepositories.NewDeploymentRepository(fixture.deployStore),
-		ExportService:         fixture.exportService,
-		SecretEnvFileService:  fixture.secretEnvFileService,
+		PhaseService:              fixture.phaseService,
+		SpecService:               fixture.specService,
+		IntentService:             fixture.intentService,
+		ProfileService:            fixture.profileService,
+		CompileService:            fixture.compileService,
+		TestGenerationService:     fixture.testGenerationService,
+		L1RunnerService:           fixture.l1Runner,
+		CoreAdapter:               fixture.coreAdapter,
+		EventSink:                 fixture.eventSink,
+		EventRunID:                func() string { return "run-build-progress" },
+		ProjectFileStore:          fixture.projectStore,
+		DeploymentRepository:      deployrepositories.NewDeploymentRepository(fixture.deployStore),
+		ExportService:             fixture.exportService,
+		SecretEnvFileService:      fixture.secretEnvFileService,
+		ProductEnvironmentService: fixture.environmentService,
 	}
 	service := build.NewBuildService(dependencies, fixture.settings, logger.NewWithWriter(fixture.logOutput, "debug"), fixture.clock)
 	return service.Build(fixture.ctx)
@@ -646,11 +648,14 @@ func TestBuildXPostingWritesOnlyBodiesAndPassesTheGate(t *testing.T) {
 		if request.RunID != expectedRunIDs[index] || request.ProfileName != sharedmodels.ProfileBuilder || request.SystemPrompt != buildServiceTestSystemPrompt {
 			t.Errorf("request %d: unexpected run id, profile or system prompt: %+v", index, request)
 		}
-		if request.Model != "claude-opus-5-5" || request.MaxTurns != 60 || request.TokenBudget != 300000 {
-			t.Errorf("request %d: expected the profile's model, turns and budget, got %q %d %d", index, request.Model, request.MaxTurns, request.TokenBudget)
+		if request.Model != "claude-opus-5-5" || request.MaxTurns != 5 || request.TokenBudget != 300000 {
+			t.Errorf("request %d: expected the profile's model, 5 max turns (3 rounds + 2) and budget, got %q %d %d", index, request.Model, request.MaxTurns, request.TokenBudget)
 		}
-		if !reflect.DeepEqual(request.AllowedTools, []string{"Read", "Glob", "Grep"}) {
-			t.Errorf("request %d: expected only read-only tools, got %v", index, request.AllowedTools)
+		if len(request.AllowedTools) != 0 {
+			t.Errorf("request %d: expected a new builder step to have no tools, got %v", index, request.AllowedTools)
+		}
+		if request.ToolBudget == nil {
+			t.Errorf("request %d: expected a tool budget on the builder request", index)
 		}
 		if !reflect.DeepEqual(request.WriteAllowlist, expectedAllowlists[index]) {
 			t.Errorf("request %d: expected write allowlist %v, got %v", index, expectedAllowlists[index], request.WriteAllowlist)
@@ -943,9 +948,9 @@ func TestBuildGivesTheBuilderNoWriteTools(t *testing.T) {
 		profileTools  []string
 		expectedTools []string
 	}{
-		{name: "write and edit removed", profileTools: []string{"Read", "Write", "Edit", "Glob", "Grep", "WebFetch"}, expectedTools: []string{"Read", "Glob", "Grep"}},
-		{name: "profile order kept", profileTools: []string{"Grep", "Read"}, expectedTools: []string{"Grep", "Read"}},
-		{name: "no read-only tool", profileTools: []string{"Write", "Edit"}, expectedTools: []string{}},
+		{name: "new step has no tools with read and write", profileTools: []string{"Read", "Write", "Edit", "Glob", "Grep", "WebFetch"}, expectedTools: []string{}},
+		{name: "new step has no tools with grep and read", profileTools: []string{"Grep", "Read"}, expectedTools: []string{}},
+		{name: "new step has no tools with no read tool", profileTools: []string{"Write", "Edit"}, expectedTools: []string{}},
 	}
 
 	for _, testCase := range testCases {

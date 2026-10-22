@@ -110,15 +110,9 @@ type intakeProgress struct {
 
 // RunIntake interviews the user about the goal and saves .forge/intent.yaml as an unsigned draft.
 func (service *intakeService) RunIntake(ctx context.Context, request requests.IntakeRequest, prompter types.Prompter) (*intakemodels.IntentContract, error) {
-	// 1. Check the input; the goal is used trimmed everywhere. The framework fixed at login cannot be changed here.
-	request, err := PrepareIntakeRequest(service.dependencies.Config, request)
+	// 1-2. Check the input, the goal is used trimmed everywhere, and the project and phase must be ready.
+	request, goal, err := service.prepareIntakeRequest(request)
 	if err != nil {
-		return nil, err
-	}
-	goal := strings.TrimSpace(request.Goal)
-	// 2. The project must exist, a signed intent is never replaced by a new interview, and the intake phase
-	//    starts (or resumes after an interrupted run).
-	if err := service.prepareIntakePhase(); err != nil {
 		return nil, err
 	}
 	// 5. Ask the use policy before anything else; a refusal blocks the phase.
@@ -137,6 +131,7 @@ func (service *intakeService) RunIntake(ctx context.Context, request requests.In
 	if err != nil {
 		return nil, err
 	}
+	intent.DeepResearch = shared.DeepResearchRequested(goal) && prompteradapters.AsksPerson(prompter)
 	// 8. Score the request right after the prompt with what Go knows, so intake already has a number.
 	if err := service.saveProvisionalComplexity(); err != nil {
 		return nil, err
@@ -166,6 +161,22 @@ func (service *intakeService) RunIntake(ctx context.Context, request requests.In
 	}
 	// 14. Report what still stops the draft from being signed.
 	return service.finishIntakeDraft(intent, recipe, progress)
+}
+
+// prepareIntakeRequest validates the input, trims the goal and starts or resumes the intake phase.
+func (service *intakeService) prepareIntakeRequest(request requests.IntakeRequest) (requests.IntakeRequest, string, error) {
+	// The framework fixed at login cannot be changed here.
+	request, err := PrepareIntakeRequest(service.dependencies.Config, request)
+	if err != nil {
+		return request, "", err
+	}
+	goal := strings.TrimSpace(request.Goal)
+	// The project must exist, a signed intent is never replaced by a new interview, and the intake phase
+	// starts (or resumes after an interrupted run).
+	if err := service.prepareIntakePhase(); err != nil {
+		return request, "", err
+	}
+	return request, goal, nil
 }
 
 // prepareIntakePhase checks the project exists and the intent is not signed, then starts the intake phase.
@@ -875,7 +886,7 @@ func (service *intakeService) runInterviewerModelCall(ctx context.Context, task 
 
 // buildInterviewerRequest fills the agent run request from the interviewer profile (spec S29 §4.5).
 func (service *intakeService) buildInterviewerRequest(profile *sharedmodels.AgentProfile, systemPrompt string, prompt string, schemaJSON []byte, runIdentifier string, tokensLeft int) types.AgentRunRequest {
-	return types.AgentRunRequest{
+	request := types.AgentRunRequest{
 		RunID:            runIdentifier,
 		ProfileName:      sharedmodels.ProfileInterviewer,
 		SystemPrompt:     systemPrompt,
@@ -888,6 +899,10 @@ func (service *intakeService) buildInterviewerRequest(profile *sharedmodels.Agen
 		OutputSchemaJSON: schemaJSON,
 		WorkingDirectory: service.settings.WorkingDirectory,
 	}
+	shared.ApplyTaskPolicy(&request, shared.TaskPolicyOptions{
+		Task: shared.TaskQuestions, Role: sharedmodels.ProfileInterviewer, Profile: *profile,
+	})
+	return request
 }
 
 // interviewerCallTimeout is the configured time limit per call, or the 120 s default.
