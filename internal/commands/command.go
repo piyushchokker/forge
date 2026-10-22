@@ -21,7 +21,6 @@ type Host interface {
 	ReflectionIsDue() bool
 	ClearConversation()
 	OpenLogin()
-	RunSetupCheck()
 }
 
 // Action is the asynchronous work a command asks the screen to start.
@@ -58,9 +57,9 @@ func All() []Command {
 	return []Command{
 		newHelpCommand(),
 		newLoginCommand(),
-		newSetupCommand(),
 		newModelCommand(),
 		newEffortCommand(),
+		newDifficultyCommand(),
 		newToolsCommand(),
 		newCostCommand(),
 		newMemoryCommand(),

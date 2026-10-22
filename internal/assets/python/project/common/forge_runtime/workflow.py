@@ -37,7 +37,6 @@ class Workflow:
     edges: list
     schemas: dict
     notify_target: str
-    secrets: list
     nodes: dict
 
 
@@ -61,7 +60,6 @@ def load_workflow(project_directory):
         edges=[list(edge) for edge in stored.get("edges") or []],
         schemas=stored.get("schemas") or {},
         notify_target=str(stored.get("notify_target") or ""),
-        secrets=list(stored.get("secrets") or []),
         nodes=_nodes_by_id(stored.get("nodes") or []),
     )
 
@@ -100,19 +98,16 @@ def body_function_name(kind):
 
 
 def load_node_bodies(workflow, project_directory):
-    """Imports nodes/<id>_body.py of every node that has a body (or a block) and returns {node id: function}."""
+    """Imports nodes/<id>_body.py of every node that has a body and returns {node id: function}."""
     bodies = {}
     for node_id in workflow.order:
-        definition = workflow.nodes[node_id]
-        kind = definition.get("kind")
-        is_block = bool(definition.get("block"))
-        if kind not in BODY_KINDS and not is_block:
+        kind = workflow.nodes[node_id].get("kind")
+        if kind not in BODY_KINDS:
             continue
         module = _import_body_module(project_directory, node_id)
-        function_name = "body" if is_block else body_function_name(kind)
-        function = getattr(module, function_name, None)
+        function = getattr(module, body_function_name(kind), None)
         if not callable(function):
-            raise ProjectCheckError(f"{NODES_FOLDER}/{node_id}{BODY_FILE_SUFFIX} must define {function_name}")
+            raise ProjectCheckError(f"{NODES_FOLDER}/{node_id}{BODY_FILE_SUFFIX} must define {body_function_name(kind)}")
         bodies[node_id] = function
     return bodies
 
@@ -142,7 +137,7 @@ def require_prompt_files(workflow, project_directory):
     """Raises ProjectCheckError when an llm node's prompt file is missing."""
     for node_id in workflow.order:
         definition = workflow.nodes[node_id]
-        if definition.get("kind") != "llm" or definition.get("block"):
+        if definition.get("kind") != "llm":
             continue
         if not os.path.isfile(os.path.join(project_directory, prompt_file_of(definition))):
             raise ProjectCheckError(f"{prompt_file_of(definition)} is missing")

@@ -637,16 +637,12 @@ func (service *pipelineFakeDesignService) RunDesign(ctx context.Context, count i
 
 // pipelineFakeBuildService ends the build phase as scripted.
 type pipelineFakeBuildService struct {
-	fixture     *pipelineTestFixture
-	notRunError error // what a build that was not run returns
+	fixture *pipelineTestFixture
 }
 
 // Build records the call and ends the build phase as scripted.
 func (service *pipelineFakeBuildService) Build(ctx context.Context) (buildmodels.BuildResult, error) {
 	service.fixture.record("Build")
-	if service.notRunError != nil {
-		return buildmodels.BuildResult{Export: buildmodels.FrameworkExport{BuiltNotRun: true}}, service.notRunError
-	}
 	return buildmodels.BuildResult{}, service.fixture.finishStep(sharedmodels.PhaseBuild)
 }
 
@@ -845,4 +841,11 @@ func pipelineAlmostEqual(left float64, right float64) bool {
 		difference = -difference
 	}
 	return difference < 0.0001
+}
+
+func (service *pipelineRecordingPhaseService) SetDifficulty(score sharedmodels.ComplexityScore) error {
+	return service.fixture.realPhaseService.SetDifficulty(score)
+}
+func (service *pipelineRecordingPhaseService) SetThinkingFallback(model string, level string) error {
+	return service.fixture.realPhaseService.SetThinkingFallback(model, level)
 }

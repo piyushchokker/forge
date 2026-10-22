@@ -10,21 +10,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"harness_cli/internal/adapters/prompteradapters"
 	"harness_cli/internal/apperrors/agenterrors"
-	"harness_cli/internal/apperrors/builderrors"
 	"harness_cli/internal/apperrors/researcherrors"
 	"harness_cli/internal/apperrors/sharederrors"
-	"harness_cli/internal/models/buildmodels"
 	"harness_cli/internal/models/deploymodels"
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
 	"harness_cli/internal/models/researchmodels"
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/requests"
-	"harness_cli/internal/services/build"
 	"harness_cli/internal/services/intake"
-	"harness_cli/internal/services/research"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/services/simulate"
 	"harness_cli/internal/types"
@@ -32,8 +27,8 @@ import (
 
 // Tool settings and limits.
 const (
-	defaultDesignVariantCount = 1
-	minDesignVariantCount     = 1
+	defaultDesignVariantCount = 3
+	minDesignVariantCount     = 2
 	maxDesignVariantCount     = 3
 	defaultSimulationWindow   = "7d"
 	MaxProjectFileBytes       = 64 << 10
@@ -71,11 +66,11 @@ const (
 	signIntentDescription        = "Ask the user to confirm the intent contract and sign it. Signing completes intake. The user is asked directly."
 	runResearchDescription       = "Run the research phase: research facets (services, APIs, limits, risks), quote checks of every claim, and the gap analysis against a reference workflow. Afterwards call decide_gaps."
 	decideGapsDescription        = "Let the user decide every gap the research found (accept, skip, …). The user is asked directly. Completes research."
-	runDesignDescription         = "Run the design phase: propose 1 to 3 design variants (default 1), score them and let the user accept one, change something or show alternatives. The pick becomes .forge/spec.yaml."
+	runDesignDescription         = "Run the design phase: propose design variants, score them and let the user pick one. The pick becomes .forge/spec.yaml."
 	showSpecDescription          = "Show a summary of the picked workflow spec (.forge/spec.yaml): nodes, connections, trigger and hash."
 	lintSpecDescription          = "Run the L0 lint rules on the spec: secrets, autonomy gate, idempotency, data egress, rate limits, cost budget, DAG shape and traceability. Returns every finding."
 	showDiagramDescription       = "Draw the spec as a Mermaid flowchart and return the Mermaid text."
-	runBuildDescription          = "Run the build phase: write every node and prompt in the framework picked in intake, generate L1 tests and run them. Also writes .env and .env.example with the secrets the workflow needs. For python, crewai and langgraph it first asks the user once whether the packages may be installed in the project folder. When export.built_not_run is true, the product was built but never run and the build phase stays open: say \"built, not run\", never \"done\", tell the user what not_finished says, and do not go on to verify."
+	runBuildDescription          = "Run the build phase: write every node and prompt in the framework picked in intake, generate L1 tests and run them. Also writes .env and .env.example with the secrets the workflow needs."
 	checkSecretsDescription      = "List the secrets (API keys, tokens) the workflow needs, which are still empty, and the .env file to fill. Call before run_verify and run_simulation. If anything is missing, stop and ask the user to fill the file."
 	runVerifyDescription         = "Run the verification ladder L0–L4 on the build and repair failures within the fix-loop budget. Returns the verdict of every layer."
 	runSimulationDescription     = "Simulate the workflow on a virtual clock with fault injection. Every outside send is stubbed, so nothing real is sent. Returns every assertion and the timeline."
@@ -90,7 +85,7 @@ const (
 	noArgumentsSchema       = `{"type":"object","properties":{},"additionalProperties":false}`
 	startProjectSchema      = `{"type":"object","properties":{"goal":{"type":"string","description":"the automation the user wants, in their words (at most 500 characters)"},"forget_answers":{"type":"array","items":{"type":"string"},"description":"slot ids whose saved answers the user wants to change, so the interview asks them again; leave empty to reuse every saved answer"},"change_answers":{"type":"array","items":{"type":"object","properties":{"slot":{"type":"string","description":"slot id, for example schedule"},"answer":{"type":"string","description":"the new answer in the user's own words, for example every hour; never a value the user did not say"}},"required":["slot","answer"],"additionalProperties":false},"description":"requirements the user changed, with the new answer; each replaces the saved answer without asking again"}},"required":["goal"],"additionalProperties":false}`
 	runResearchSchema       = `{"type":"object","properties":{"from_scratch":{"type":"boolean","description":"only when the person asked to start research over: forget every finished facet and claim and pay for all research again. Forge asks the person first. Never use it to recover from a failure."}},"additionalProperties":false}`
-	runDesignSchema         = `{"type":"object","properties":{"variants":{"type":"integer","minimum":1,"maximum":3,"description":"how many variants to propose (default 1)"}},"additionalProperties":false}`
+	runDesignSchema         = `{"type":"object","properties":{"variants":{"type":"integer","minimum":2,"maximum":3,"description":"how many variants to propose (default 3)"}},"additionalProperties":false}`
 	runSimulationSchema     = `{"type":"object","properties":{"window":{"type":"string","description":"virtual time to simulate, <n>h or <n>d, between 1h and 90d (default 7d)"},"faults":{"type":"boolean","description":"inject faults: timeouts, rate limits, bad data (default true)"}},"additionalProperties":false}`
 	collectAcceptanceSchema = `{"type":"object","properties":{"simulation_run_id":{"type":"string","description":"the run_id from run_simulation; blank takes the latest"}},"additionalProperties":false}`
 	readProjectFileSchema   = `{"type":"object","properties":{"path":{"type":"string","description":"path relative to the project folder"},"offset":{"type":"integer","minimum":1,"description":"first line to read, counting from 1"},"limit":{"type":"integer","minimum":1,"maximum":2000,"description":"number of lines to read; default 400"}},"required":["path"],"additionalProperties":false}`
@@ -120,7 +115,6 @@ type projectStatusOutput struct {
 	UnknownCostTokens  int     `json:"unknown_cost_tokens,omitempty"`
 	sharedmodels.CostQuality
 	StoppedRun      *deploymodels.RunIndexEntry `json:"stopped_run,omitempty"`
-	FrameworkLine   string                      `json:"framework_line,omitempty"`   // the signed framework next to the one in config.json
 	FrameworkNotice string                      `json:"framework_notice,omitempty"` // config.json disagrees with the signed framework
 	RunsError       string                      `json:"runs_error,omitempty"`       // why the runs could not be read
 }
@@ -142,9 +136,6 @@ func (toolbox *Toolbox) projectStatus(_ context.Context, _ json.RawMessage, _ ty
 		StoppedRun: stoppedRun}
 	if toolbox.dependencies.FrameworkChangeService != nil {
 		output.FrameworkNotice = toolbox.dependencies.FrameworkChangeService.FrameworkNotice()
-	}
-	if lineSource, hasLine := toolbox.dependencies.FrameworkChangeService.(types.FrameworkStatusLineSource); hasLine {
-		output.FrameworkLine = lineSource.FrameworkStatusLine()
 	}
 	if runsError != nil {
 		toolbox.dependencies.Logger.Warn("the runs could not be read for project_status", "error", runsError)
@@ -240,11 +231,22 @@ func (toolbox *Toolbox) signIntent(ctx context.Context, _ json.RawMessage, promp
 		Default:     sharedmodels.ConfirmAnswerNo,
 		Recommended: sharedmodels.ConfirmAnswerYes,
 	}
+	if toolbox.dependencies.PhaseService != nil {
+		if state, stateError := toolbox.dependencies.PhaseService.CurrentState(); stateError == nil && state != nil && state.Difficulty != nil {
+			question.Why += "\n" + intake.FormatComplexity(state.Difficulty)
+		}
+	}
 	answer, err := prompter.Ask(question)
 	if err != nil {
 		return nil, err
 	}
-	if len(answer.Values) == 0 || answer.Values[0] != sharedmodels.ConfirmAnswerYes {
+	if number, isChange := intake.ParseUseDifficulty(answer.Values); isChange {
+		if toolbox.dependencies.PhaseService != nil {
+			if err := intake.SetUserDifficulty(toolbox.dependencies.PhaseService, number); err != nil {
+				return nil, err
+			}
+		}
+	} else if len(answer.Values) == 0 || answer.Values[0] != sharedmodels.ConfirmAnswerYes {
 		return "the user did not sign the intent; ask what they want to change", nil
 	}
 	// The yes covers the framework the question named, and only that one (D89, F1).
@@ -298,13 +300,13 @@ func (toolbox *Toolbox) RunResearch(ctx context.Context, arguments json.RawMessa
 
 	// 3. Mark research as running; wipe the facets only after a "yes". These errors come before any research step,
 	//    so they are returned as they are (spec D10).
-	intent, err := toolbox.startResearch(ctx, input.FromScratch, prompter)
+	intent, err := toolbox.startResearch(input.FromScratch)
 	if err != nil {
 		return nil, err
 	}
 
 	// 4. Run the facets not finished yet (none when all are done, so a retry costs no researcher call).
-	if _, err := toolbox.dependencies.ResearchFacetService.RunFacets(shared.WithPersonRequest(ctx, prompteradapters.AsksPerson(prompter)), intent); err != nil {
+	if _, err := toolbox.dependencies.ResearchFacetService.RunFacets(ctx, intent); err != nil {
 		return nil, agenterrors.NewErrResearchStepFailed(false, 0, researchStepFacets, RetryFacetsAdvice, err)
 	}
 
@@ -347,12 +349,9 @@ func (toolbox *Toolbox) confirmResearchFromScratch(prompter types.Prompter) (boo
 	return len(answer.Values) > 0 && answer.Values[0] == sharedmodels.ConfirmAnswerYes, nil
 }
 
-// startResearch makes sure the picked framework has a Python to run on, marks research as running, wipes the facets
-// when the person confirmed starting over, and loads the signed intent the facets research.
-func (toolbox *Toolbox) startResearch(ctx context.Context, fromScratch bool, prompter types.Prompter) (*intakemodels.IntentContract, error) {
-	if err := research.GuardResearchCanStart(ctx, toolbox.dependencies.ProductPythonGuard, toolbox.dependencies.IntentService, prompter); err != nil {
-		return nil, err
-	}
+// startResearch marks research as running, wipes the facets when the person confirmed starting over, and loads the
+// signed intent the facets research.
+func (toolbox *Toolbox) startResearch(fromScratch bool) (*intakemodels.IntentContract, error) {
 	if err := toolbox.dependencies.PhaseService.StartPhase(sharedmodels.PhaseResearch); err != nil {
 		return nil, err
 	}
@@ -465,34 +464,9 @@ func (toolbox *Toolbox) showDiagram(_ context.Context, _ json.RawMessage, _ type
 	return diagram.Source, nil
 }
 
-// runBuild builds the workflow from the picked spec. It first asks, once per project, whether the packages of a Python
-// product may be installed; after a no the product is built but not run.
-func (toolbox *Toolbox) runBuild(ctx context.Context, _ json.RawMessage, prompter types.Prompter) (any, error) {
-	// The build can refuse before it starts when the design has not passed. Check that first, so nobody is asked to
-	// install packages for a build that cannot start.
-	state, err := toolbox.dependencies.PhaseService.CurrentState()
-	if err != nil {
-		return nil, err
-	}
-	if err := shared.GuardPhaseCanStart(state, sharedmodels.PhaseBuild); err != nil {
-		return nil, err
-	}
-	if err := build.AskBeforeBuild(ctx, toolbox.dependencies.ProductEnvironmentService, toolbox.dependencies.IntentService, prompter); err != nil {
-		return nil, err
-	}
-	result, err := toolbox.dependencies.BuildService.Build(ctx)
-	var notRunError *builderrors.ErrBuiltNotRun
-	if errors.As(err, &notRunError) {
-		return runBuildOutput{BuildResult: result, NotFinished: notRunError.Error()}, nil
-	}
-	return runBuildOutput{BuildResult: result}, err
-}
-
-// runBuildOutput is what run_build returns: the build, and for a product that never ran what is missing and how the
-// person allows the install.
-type runBuildOutput struct {
-	buildmodels.BuildResult
-	NotFinished string `json:"not_finished,omitempty"`
+// runBuild builds the workflow from the picked spec.
+func (toolbox *Toolbox) runBuild(ctx context.Context, _ json.RawMessage, _ types.Prompter) (any, error) {
+	return toolbox.dependencies.BuildService.Build(ctx)
 }
 
 // checkSecrets writes .env and .env.example when they are missing and lists the empty secrets.
@@ -563,43 +537,9 @@ func (toolbox *Toolbox) collectAcceptance(ctx context.Context, arguments json.Ra
 	return toolbox.dependencies.AcceptanceService.CollectAcceptance(ctx, simulationRunID, prompter)
 }
 
-// reportOutput is what render_report returns: where the report is, and whether every stage worked for the signed
-// framework.
-type reportOutput struct {
-	types.RenderedReportFile
-	FrameworkChain    string `json:"framework_chain,omitempty"`
-	IsFrameworkProven bool   `json:"framework_proven"`
-}
-
-// renderReport writes the HTML report of the latest verify run and adds the framework check of every stage. The report
-// is a stage itself: without a passing check at its start nothing is written, and without one at its end it is an error.
-func (toolbox *Toolbox) renderReport(ctx context.Context, _ json.RawMessage, prompter types.Prompter) (any, error) {
-	changeService := toolbox.dependencies.FrameworkChangeService
-	// 1. Check the framework before anything is written.
-	if err := intake.GuardStage(ctx, changeService, prompter, intake.FrameworkStageReport, intake.FrameworkCheckStart); err != nil {
-		return nil, err
-	}
-	// 2. Write the report.
-	report, err := toolbox.dependencies.ReportRenderService.RenderReportFile(types.ReportRenderOptions{})
-	if err != nil {
-		return nil, err
-	}
-	// 3. Check again, because the product could change while the report was written.
-	if err := intake.GuardStage(ctx, changeService, nil, intake.FrameworkStageReport, intake.FrameworkCheckEnd); err != nil {
-		return nil, err
-	}
-	// 4. Show the checks of every stage next to the report.
-	output := reportOutput{RenderedReportFile: report}
-	chainSource, hasChain := changeService.(intake.FrameworkChainSource)
-	if !hasChain {
-		return output, nil
-	}
-	chain, err := chainSource.FrameworkChain()
-	if err != nil {
-		return nil, err
-	}
-	output.FrameworkChain, output.IsFrameworkProven = chain.Text, chain.IsDone
-	return output, nil
+// renderReport writes the HTML report of the latest verify run.
+func (toolbox *Toolbox) renderReport(_ context.Context, _ json.RawMessage, _ types.Prompter) (any, error) {
+	return toolbox.dependencies.ReportRenderService.RenderReportFile(types.ReportRenderOptions{})
 }
 
 // readProjectFileArguments are the arguments of read_project_file. Offset and limit are optional; 0 means not given.

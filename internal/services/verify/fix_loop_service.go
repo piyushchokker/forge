@@ -353,7 +353,9 @@ func (service *fixLoopService) fixRunBuilder(ctx context.Context, loop *fixLoopR
 			eventadapters.EmitRepair(service.eventSink, runID, fixRepairCause(target), loop.usage.TriesUsed+1)
 			isFirstCall = false
 		}
-		runResult, runError := service.coreAdapter.Run(ctx, service.fixBuilderRequest(loop, runID, prompt, allowedPaths), service.eventSink)
+		runResult, runError := shared.RunModelCall(ctx, service.coreAdapter,
+			service.fixBuilderRequest(loop, runID, prompt, allowedPaths), types.ModelRoleFixLoop,
+			shared.ThinkingTaskSmallFunction, service.eventSink, service.clock, service.phaseService, service.logger)
 		loop.usage.TokensUsed += runResult.Usage.InputTokens + runResult.Usage.OutputTokens
 		if fixBuilderCancelled(ctx, runResult, runError) {
 			return types.AgentRunResult{}, "", verifyerrors.NewErrVerificationCancelled(fixCancelCause(ctx))
@@ -393,21 +395,19 @@ func (service *fixLoopService) fixNewRunID(nodeID string) (string, error) {
 // fixBuilderRequest is S46's builder request (read-only tools, the node's own paths, the node_body schema, a fresh
 // session) with a token budget that never goes past what the loop has left.
 func (service *fixLoopService) fixBuilderRequest(loop *fixLoopRun, runID string, prompt string, allowedPaths []string) types.AgentRunRequest {
-	request := types.AgentRunRequest{
+	return types.AgentRunRequest{
 		RunID:            runID,
 		ProfileName:      sharedmodels.ProfileBuilder,
 		SystemPrompt:     loop.systemPrompt,
 		Prompt:           prompt,
 		Model:            loop.profile.Model,
+		AllowedTools:     build.ReadOnlyBuilderTools(loop.profile.AllowedTools),
 		WriteAllowlist:   allowedPaths,
+		MaxTurns:         loop.profile.MaxTurns,
 		TokenBudget:      FixTokensForTry(loop.budget, loop.usage, loop.profile.TokenBudget),
 		OutputSchemaJSON: assets.NodeBodySchemaJSON,
 		WorkingDirectory: service.settings.ProjectDirectory,
 	}
-	shared.ApplyTaskPolicy(&request, shared.TaskPolicyOptions{
-		Task: shared.TaskBuilderRepair, Role: sharedmodels.ProfileBuilder, Profile: *loop.profile,
-	})
-	return request
 }
 
 // fixNewAttempt starts the record of a counted try; the outcome, diff and report path are filled in later.

@@ -125,9 +125,8 @@ var (
 	// NodeIDPattern is the shape of a node ID. The one copy lives in definitions, so lint and build cannot differ.
 	NodeIDPattern          = definitions.NodeIDPattern
 	asciiIdentifierPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	// BindingPattern is the shape of a binding: a node ID, then ".out", then one or more field names, with a trailing
-	// "?" on the last field when a missing field gives null. It stays equal to lint's InputBindingPatternText.
-	BindingPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]*\.out(?:\.[A-Za-z_][A-Za-z0-9_]*)+(?:\?)?$|^[a-z][a-z0-9_]*\.out$`)
+	// BindingPattern is the shape of a binding: a node ID, then ".out", then optional field names.
+	BindingPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]*\.out(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
 	rateLimitPattern = regexp.MustCompile(`^research://claims/C[1-9][0-9]*$`)
 	coversPattern    = regexp.MustCompile(`^SC[1-9][0-9]*$`)
 )
@@ -383,8 +382,6 @@ func checkSpecNodes(spec *designmodels.WorkflowSpec) []designmodels.SpecValidati
 		nodePath := fmt.Sprintf("nodes[%d]", index)
 		problems = append(problems, checkNodeID(nodePath, node.ID, repeatedNodeIndexes[index], definitions.IsOlderSpec(spec))...)
 		problems = append(problems, checkNodeKindFields(nodePath, node)...)
-		problems = append(problems, checkNodeBlock(nodePath, node, knownNodeIDs)...)
-		problems = append(problems, checkNodeBlockFramework(nodePath, node, spec)...)
 		problems = append(problems, checkNodeBindings(nodePath, node.In, knownNodeIDs)...)
 		problems = append(problems, checkNodeOutputSchema(nodePath, node.Out, spec.Schemas)...)
 		problems = append(problems, checkNodeReliability(nodePath, node, knownNodeIDs)...)
@@ -428,67 +425,13 @@ func checkNodeKindFields(nodePath string, node designmodels.SpecNode) []designmo
 		return []designmodels.SpecValidationProblem{specProblem(nodePath+".kind", ruleMessageBadKind)}
 	}
 	problems := checkNodeEffects(nodePath, node)
-	if node.Block != "" {
-		return problems
-	}
 	return append(problems, checkNodeRequiredFields(nodePath, node)...)
-}
-
-// checkNodeBlockFramework checks a block setting that depends on the signed target framework.
-func checkNodeBlockFramework(nodePath string, node designmodels.SpecNode, spec *designmodels.WorkflowSpec) []designmodels.SpecValidationProblem {
-	if node.Block != "code.custom" || spec.Target == nil || isBlankSpecText(spec.Target.Framework) {
-		return nil
-	}
-	if err := definitions.CodeCustomLanguageProblem(spec.Target.Framework, node.Settings); err != nil {
-		return []designmodels.SpecValidationProblem{specProblem(nodePath+".settings.language", err.Error())}
-	}
-	return nil
-}
-
-// checkNodeBlock checks a node's block name, its block kind/effects and every setting against block.json.
-func checkNodeBlock(nodePath string, node designmodels.SpecNode, knownNodeIDs map[string]bool) []designmodels.SpecValidationProblem {
-	if node.Block == "" {
-		if len(node.Settings) > 0 {
-			return []designmodels.SpecValidationProblem{specProblem(nodePath+".settings", "settings need a block")}
-		}
-		return nil
-	}
-	catalogue, err := definitions.DefaultBlockCatalogue()
-	if err != nil {
-		return []designmodels.SpecValidationProblem{specProblem(nodePath+".block", err.Error())}
-	}
-	block, found := catalogue.Definition(node.Block)
-	if !found {
-		return []designmodels.SpecValidationProblem{specProblem(nodePath+".block", fmt.Sprintf("unknown block %q", node.Block))}
-	}
-	problems := []designmodels.SpecValidationProblem{}
-	if node.Kind != block.Kind {
-		problems = append(problems, specProblem(nodePath+".kind", fmt.Sprintf("block %s needs kind %s", node.Block, block.Kind)))
-	}
-	if node.Effects != "" && node.Effects != block.Effects {
-		problems = append(problems, specProblem(nodePath+".effects", fmt.Sprintf("block %s needs effects %s", node.Block, block.Effects)))
-	}
-	for _, settingProblem := range catalogue.ValidateSettings(node.Block, node.Settings) {
-		settingPath := nodePath + ".settings"
-		if settingProblem.Setting != "" {
-			settingPath += "." + settingProblem.Setting
-		}
-		problems = append(problems, specProblem(settingPath, settingProblem.Reason))
-	}
-	for _, bindingProblem := range catalogue.CheckBlockNodeBindings(node.Settings, knownNodeIDs) {
-		settingPath := nodePath + ".settings"
-		if bindingProblem.Setting != "" {
-			settingPath += "." + bindingProblem.Setting
-		}
-		problems = append(problems, specProblem(settingPath, bindingProblem.Reason))
-	}
-	return problems
 }
 
 // checkNodeEffects checks that effects is a known value, and that action and agent nodes set it (W16).
 func checkNodeEffects(nodePath string, node designmodels.SpecNode) []designmodels.SpecValidationProblem {
 	effectsPath := nodePath + ".effects"
-	needsEffects := (node.Kind == designmodels.NodeKindAction || node.Kind == designmodels.NodeKindAgent) && node.Block == ""
+	needsEffects := node.Kind == designmodels.NodeKindAction || node.Kind == designmodels.NodeKindAgent
 	if isBlankSpecText(node.Effects) && needsEffects {
 		return []designmodels.SpecValidationProblem{specProblem(effectsPath, fmt.Sprintf("an %s node needs effects", node.Kind))}
 	}

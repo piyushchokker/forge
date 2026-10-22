@@ -259,10 +259,7 @@ func TestThinkingTextIsInNeitherTheEventNorTheFile(t *testing.T) {
 	fileStore := newRecordingStore()
 	service := newService(fileStore, shared.NewPassThroughEventRedactor())
 	fullText := strings.Repeat("answer ", 3000)
-	data, marshalError := json.Marshal(map[string]any{"text": cutOf(fullText), "full_text": fullText, "thinking": "PRIVATE-THOUGHT", "thinking_text": "PRIVATE-THOUGHT"})
-	if marshalError != nil {
-		t.Fatal(marshalError)
-	}
+	data, _ := json.Marshal(map[string]any{"text": cutOf(fullText), "full_text": fullText, "thinking": "PRIVATE-THOUGHT", "thinking_text": "PRIVATE-THOUGHT"})
 
 	emit(t, service, types.Event{RunID: runID, Type: eventadapters.EventTypeAssistantText, Data: data})
 
@@ -308,7 +305,7 @@ func TestATextAboveTheLimitIsNotSavedAndTheEventSaysItWasTooLong(t *testing.T) {
 	emit(t, service, longEvent(t, eventadapters.EventTypeAssistantText, cutOf(fullText), fullText))
 
 	data := storedEvents(t, fileStore)[0]
-	if tooLong, _ := data["text_too_long"].(bool); !tooLong {
+	if data["text_too_long"] != true {
 		t.Errorf("expected text_too_long: true in the data, got %v", data)
 	}
 	if data["text"] != cutOf(fullText) {
@@ -360,10 +357,7 @@ func TestAHashFromTheSidecarIsNeverTrusted(t *testing.T) {
 	fileStore := newRecordingStore()
 	service := newService(fileStore, shared.NewPassThroughEventRedactor())
 	fullText := strings.Repeat("word ", 5000)
-	data, marshalError := json.Marshal(map[string]any{"text": cutOf(fullText), "full_text": fullText, "text_hash": "../../../escape"})
-	if marshalError != nil {
-		t.Fatal(marshalError)
-	}
+	data, _ := json.Marshal(map[string]any{"text": cutOf(fullText), "full_text": fullText, "text_hash": "../../../escape"})
 
 	emit(t, service, types.Event{RunID: runID, Type: eventadapters.EventTypeAssistantText, Data: data})
 

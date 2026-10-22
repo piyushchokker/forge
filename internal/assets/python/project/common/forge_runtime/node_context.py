@@ -33,7 +33,6 @@ class RunOptions:
     trace_file: str
     framework: str
     bodies: dict
-    environment: dict = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -54,16 +53,10 @@ class NodeContext:
     idempotency_store: object
     outputs: dict
     seed_base: str
-    trigger: dict = dataclasses.field(default_factory=dict)
-    fired_at: object = None
-    next_writes: list = dataclasses.field(default_factory=list)
-    approvers: list = dataclasses.field(default_factory=list)
-    environment: dict = dataclasses.field(default_factory=dict)
 
 
-def create_node_context(options, node_id, outputs, surroundings=None):
+def create_node_context(options, node_id, outputs):
     """Builds the context of one node from the run's options and the outputs so far."""
-    surroundings = surroundings or {}
     return NodeContext(
         run_id=options.run_id,
         node_id=node_id,
@@ -79,9 +72,4 @@ def create_node_context(options, node_id, outputs, surroundings=None):
         idempotency_store=options.idempotency_store,
         outputs=outputs,
         seed_base=options.seed_base,
-        trigger=surroundings.get("trigger", {}),
-        fired_at=surroundings.get("fired_at"),
-        next_writes=surroundings.get("next_writes", []),
-        approvers=surroundings.get("approvers", []),
-        environment=dict(getattr(options, "environment", {}) or {}),
     )

@@ -50,7 +50,7 @@ var claimRecheckTestOldCheckedAt = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 func claimRecheckTestDueClaim(identifier string, text string) researchmodels.Claim {
 	checkedAt := claimRecheckTestOldCheckedAt
 	claim := testutil.NewTestClaim(identifier, researchmodels.ClaimFacetPlatform, researchmodels.ClaimLevelMust)
-	claim.Fact = text
+	claim.Claim = text
 	claim.CheckedAt = &checkedAt
 	claim.AppliesTo = []string{"publish"}
 	claim.SchemaVersion = researchmodels.CurrentClaimSchemaVersion
@@ -71,8 +71,7 @@ func claimRecheckTestAnswer(facet string, text string, level string) string {
 	answer := map[string]any{
 		"facet": facet,
 		"claims": []any{map[string]any{
-			"fact":       text,
-			"meaning":    "advice",
+			"claim":      text,
 			"level":      level,
 			"sources":    []any{map[string]any{"url": "https://example.com/new-source", "quote": "a quote from the page", "published": "2026-10", "primary": true}},
 			"applies_to": []string{},
@@ -310,13 +309,13 @@ func claimRecheckReadPromptClaim(prompt string) (string, string, string, string)
 	var data struct {
 		ID    string `json:"id"`
 		Facet string `json:"facet"`
-		Fact  string `json:"fact"`
+		Claim string `json:"claim"`
 		Level string `json:"level"`
 	}
 	if err := json.Unmarshal([]byte(rest[:end]), &data); err != nil {
 		return "", "", "", ""
 	}
-	return data.ID, data.Facet, data.Fact, data.Level
+	return data.ID, data.Facet, data.Claim, data.Level
 }
 
 // claimRecheckVerifierOutcome scripts what CheckClaim says about one claim id.
@@ -564,3 +563,8 @@ func (inner *claimRecheckFakeDeployService) DecideRun(ctx context.Context, decis
 func apperrorsSpecNotFoundForClaimRecheck() error {
 	return designerrors.NewErrSpecNotFound(claimRecheckTestSpecPath)
 }
+
+func (phase *claimRecheckFakePhaseService) SetDifficulty(sharedmodels.ComplexityScore) error {
+	return nil
+}
+func (phase *claimRecheckFakePhaseService) SetThinkingFallback(string, string) error { return nil }

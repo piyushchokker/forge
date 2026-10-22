@@ -29,20 +29,16 @@ type ToolboxDependencies struct {
 	SpecLintService        SpecLintService
 	SpecDiagramService     SpecDiagramService
 	BuildService           BuildService
-	// ProductPythonGuard checks the picked framework's Python before research forgets anything; nil skips the check.
-	ProductPythonGuard ProductPythonGuard
-	// ProductEnvironmentService asks before the build whether the product's Python packages may be installed; nil skips.
-	ProductEnvironmentService ProductEnvironmentService
-	SecretEnvFileService      SecretEnvFileService
-	FixLoopService            FixLoopService
-	SimulationService         SimulationService
-	AcceptanceService         AcceptanceService
-	ReportRenderService       ReportRenderService
-	RunQueryService           RunQueryService      // project_status shows a scheduled run that was stopped; nil shows none
-	SavedAnswerService        SavedAnswerService   // .forge/answers.json: ask_user reuses and saves answers
-	ConfigService             ProjectConfigService // .forge/config.json: answers and decisions checked and recorded
-	MemoryService             MemoryService        // remember and forget_memory; nil means memory is off
-	Logger                    *slog.Logger
+	SecretEnvFileService   SecretEnvFileService
+	FixLoopService         FixLoopService
+	SimulationService      SimulationService
+	AcceptanceService      AcceptanceService
+	ReportRenderService    ReportRenderService
+	RunQueryService        RunQueryService      // project_status shows a scheduled run that was stopped; nil shows none
+	SavedAnswerService     SavedAnswerService   // .forge/answers.json: ask_user reuses and saves answers
+	ConfigService          ProjectConfigService // .forge/config.json: answers and decisions checked and recorded
+	MemoryService          MemoryService        // remember and forget_memory; nil means memory is off
+	Logger                 *slog.Logger
 }
 
 // MemoryService keeps the agent's long-term memory: facts and procedures in a global and a project scope, and an
@@ -237,6 +233,10 @@ type AgentDependencies struct {
 	EventSink EventSink
 	// EventRunID returns the run id of those events. It is needed with EventSink.
 	EventRunID func() string
+	// PhaseService reads the saved difficulty number for the chat's default effort; nil uses number 3.
+	PhaseService PhaseService
+	// IntentService loads the signed intent for helper task cards; nil uses the session text.
+	IntentService IntentService
 }
 
 // TurnRecord collects what one turn did, for its episode.
