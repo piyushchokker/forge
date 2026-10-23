@@ -39,9 +39,6 @@ func FindUnsupportedParts(spec *designmodels.WorkflowSpec, intent *intakemodels.
 	}
 	// 4. Every node must map to a node definition.
 	for nodeIndex, node := range spec.Nodes {
-		if node.Block != "" {
-			continue
-		}
 		parts = append(parts, findUnsupportedNodeParts(spec, node, NodePath(nodeIndex), runPositions)...)
 	}
 	return parts

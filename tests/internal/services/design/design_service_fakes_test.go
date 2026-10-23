@@ -51,15 +51,15 @@ func designTestRandomBytes() io.Reader {
 	return bytes.NewReader([]byte{0xa1, 0xb2, 0xc3})
 }
 
-// designTestStyleOf returns the variation style of a letter.
+// designTestStyleOf returns the fixed style of a letter (D01).
 func designTestStyleOf(letter string) string {
 	switch letter {
 	case designmodels.VariantLetterA:
-		return designmodels.VariantStyleSimplest
+		return designmodels.VariantStyleConservative
 	case designmodels.VariantLetterB:
-		return designmodels.VariantStyleCheapest
+		return designmodels.VariantStyleBalanced
 	}
-	return designmodels.VariantStyleCareful
+	return designmodels.VariantStyleAutonomous
 }
 
 // designTestSpecID is the spec id each letter's proposal uses, so fakes can tell the variants apart.
@@ -153,27 +153,19 @@ func newDesignFakeCoreAdapter(t *testing.T) *designFakeCoreAdapter {
 
 // designCoreKeyOf names the scripted queue a prompt belongs to.
 func designCoreKeyOf(prompt string) string {
-	if strings.HasPrefix(prompt, "TASK:") {
-		_, afterCard, found := strings.Cut(prompt, "\n\n")
-		if found {
-			prompt = afterCard
-		}
-	}
-	if strings.Contains(prompt, designTestContextPrefix+" · run ") {
+	if strings.HasPrefix(prompt, designTestContextPrefix) {
 		return "context"
 	}
-	for _, firstLine := range strings.Split(prompt, "\n") {
-		afterPrefix := strings.TrimPrefix(firstLine, "variant: ")
-		if !strings.HasPrefix(firstLine, "variant: ") || afterPrefix == "" {
-			continue
-		}
-		letter := afterPrefix[:1]
-		if strings.Contains(firstLine, "· "+designTestRepairWord) {
-			return letter + "-repair"
-		}
-		return letter
+	firstLine, _, _ := strings.Cut(prompt, "\n")
+	afterPrefix := strings.TrimPrefix(firstLine, "variant: ")
+	if !strings.HasPrefix(firstLine, "variant: ") || afterPrefix == "" {
+		return "unknown"
 	}
-	return "unknown"
+	letter := afterPrefix[:1]
+	if strings.Contains(firstLine, "· "+designTestRepairWord) {
+		return letter + "-repair"
+	}
+	return letter
 }
 
 // nextReply pops the next scripted reply of a key, keeping the last one.
@@ -286,7 +278,6 @@ func (core *designFakeCoreAdapter) requestsWithKey(key string) []types.AgentRunR
 // ErrPhaseNotRunning once CompletePhase passed the design phase, like the real S03 service.
 type designFakePhaseService struct {
 	callOrder        *[]string
-	difficulty       *sharedmodels.ComplexityScore
 	startedPhases    []sharedmodels.ProjectPhase
 	gates            []sharedmodels.GateRecord
 	completedPhases  []sharedmodels.ProjectPhase
@@ -298,22 +289,15 @@ type designFakePhaseService struct {
 	blockError       error
 	appendAuditError error
 	designPassed     bool
-	designRunning    bool
 }
 
 func (phase *designFakePhaseService) record(call string) {
 	*phase.callOrder = append(*phase.callOrder, call)
 }
 
-// CurrentState returns the saved design phase status when a test sets it, else an empty state.
+// CurrentState returns an empty state; the design service does not need it.
 func (phase *designFakePhaseService) CurrentState() (*sharedmodels.ProjectState, error) {
-	state := &sharedmodels.ProjectState{Difficulty: phase.difficulty}
-	if phase.designRunning {
-		state.Phases = map[sharedmodels.ProjectPhase]sharedmodels.PhaseRecord{
-			sharedmodels.PhaseDesign: {Status: sharedmodels.PhaseStatusRunning},
-		}
-	}
-	return state, nil
+	return &sharedmodels.ProjectState{}, nil
 }
 
 // StartPhase records the phase and returns the scripted error.
@@ -607,15 +591,11 @@ func designTestScore(specID string, total float64, costKnown bool) designmodels.
 	}
 }
 
-// designScriptedPrompter answers every question with the next scripted answer, or with one fixed answer,
-// and remembers the questions. It can also fail one chosen question id.
+// designScriptedPrompter answers every question with one letter and remembers the questions.
 type designScriptedPrompter struct {
-	answer          string
-	answers         []string
-	err             error
-	errorQuestionID string
-	errorFor        error
-	questions       []sharedmodels.Question
+	answer    string
+	err       error
+	questions []sharedmodels.Question
 }
 
 func (prompter *designScriptedPrompter) Ask(question sharedmodels.Question) (sharedmodels.Answer, error) {
@@ -623,15 +603,7 @@ func (prompter *designScriptedPrompter) Ask(question sharedmodels.Question) (sha
 	if prompter.err != nil {
 		return sharedmodels.Answer{}, prompter.err
 	}
-	if prompter.errorFor != nil && question.ID == prompter.errorQuestionID {
-		return sharedmodels.Answer{}, prompter.errorFor
-	}
-	value := prompter.answer
-	if len(prompter.answers) > 0 {
-		value = prompter.answers[0]
-		prompter.answers = prompter.answers[1:]
-	}
-	return sharedmodels.Answer{QuestionID: question.ID, Values: []string{value}}, nil
+	return sharedmodels.Answer{QuestionID: question.ID, Values: []string{prompter.answer}}, nil
 }
 
 // designFailingRandomSource is a random source that always fails.
@@ -927,18 +899,4 @@ func designLogRecords(t *testing.T, logBuffer *bytes.Buffer) []map[string]any {
 		records = append(records, record)
 	}
 	return records
-}
-
-func (phase *designFakePhaseService) SetDifficulty(sharedmodels.ComplexityScore) error { return nil }
-func (phase *designFakePhaseService) SetThinkingFallback(string, string) error         { return nil }
-
-// SetUserDifficulty records the user's difficulty number for this fake.
-func (phase *designFakePhaseService) SetUserDifficulty(number int) (sharedmodels.ComplexityScore, error) {
-	score := sharedmodels.ComplexityScore{Number: number, SetBy: sharedmodels.ComplexitySetByUser}
-	return score, phase.SetDifficulty(score)
-}
-
-// RecordThinkingFallback reports a changed fallback for this fake.
-func (phase *designFakePhaseService) RecordThinkingFallback(model string, level string) (bool, error) {
-	return false, nil
 }

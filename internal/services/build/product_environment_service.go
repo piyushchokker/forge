@@ -24,7 +24,6 @@ import (
 
 // The one question before an install. Its answer is found again by its id.
 const (
-	pythonInstallArgument                 = "install"
 	pythonEnvironmentQuestionPrefix       = "python_environment."
 	pythonEnvironmentFolderQuestionPrefix = "python_environment_folder."
 	pythonEnvironmentQuestionStart        = "Install the Python packages of "
@@ -851,7 +850,7 @@ func createEnvironmentCommand(run productEnvironmentRun, foundPython types.Found
 // installPackagesCommand installs the pinned packages into the environment and nowhere else.
 func installPackagesCommand(run productEnvironmentRun) []string {
 	if run.usesUv {
-		return append([]string{uvProgramName, pipName, pythonInstallArgument, "--python", run.programPath}, run.packages...)
+		return append([]string{uvProgramName, pipName, "install", "--python", run.programPath}, run.packages...)
 	}
 	return append([]string{run.programPath, "-m", pipName, "install", "--disable-pip-version-check", "--no-input"}, run.packages...)
 }
@@ -872,7 +871,7 @@ func addPackagesCommands(run productEnvironmentRun) ([][]string, error) {
 		}
 	}
 	if run.usesUv {
-		command := append([]string{uvProgramName, pipName, pythonInstallArgument, "--python", run.programPath}, connectorOptions...)
+		command := append([]string{uvProgramName, pipName, "install", "--python", run.programPath}, connectorOptions...)
 		return [][]string{append(command, run.packages...)}, nil
 	}
 	if len(connectorPackages) == 0 {

@@ -2,18 +2,5 @@
   "schema_version": 1,
   "node_id": "guard",
   "name": "banned_term",
-  "origin": "generated",
-  "inputs": {
-    "draft": {
-      "link": "https://example/aaaaaaaaaaaa",
-      "text": "banned term"
-    },
-    "row": {
-      "link": "https://example/aaaaaaaaaaaa",
-      "row_id": "sample",
-      "scheduled_for": "2026-01-15T09:30:00Z",
-      "status": "queued",
-      "text": "sample"
-    }
-  }
+  "inputs": null
 }

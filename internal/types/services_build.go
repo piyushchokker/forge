@@ -88,6 +88,23 @@ type NodeTestCase struct {
 	FailureMessage string // <failure message>
 }
 
+// BuildRun is what one build strategy needs after the spec, intent and builder profile have been loaded.
+type BuildRun struct {
+	Spec         *designmodels.WorkflowSpec
+	Intent       *intakemodels.IntentContract
+	Profile      *sharedmodels.AgentProfile
+	SystemPrompt string
+	Framework    string
+}
+
+// BuildStrategy makes the product of one framework.
+type BuildStrategy interface {
+	// Framework is the exact framework name this strategy builds.
+	Framework() string
+	// Build runs one build for this strategy's framework and returns its result and error.
+	Build(ctx context.Context, run *BuildRun) (buildmodels.BuildResult, error)
+}
+
 // BuildService is `forge build`: it compiles the spec, lets the builder write each node's body and tests each node.
 type BuildService interface {
 	// Build runs one build. After the compile step a result comes back for every outcome, together with any error.
@@ -139,6 +156,11 @@ type BuildDependencies struct {
 	ProductEnvironmentService ProductEnvironmentService
 	ExportService             FrameworkExportService // D1671; exports the verified build to the picked framework
 	SecretEnvFileService      SecretEnvFileService   // feature 006; writes .env and .env.example; nil skips
+	// BuildStrategies are the registered build strategies, one per framework. nil means the six built-in strategies;
+	// an explicit list without a framework's strategy refuses that framework (framework_has_no_strategy).
+	BuildStrategies []BuildStrategy
+	// PythonRunner runs the Python product's shared case tests during a direct Python build; nil skips the run.
+	PythonRunner NodeRunner
 }
 
 // SecretEnvFileSettings are fixed for the process.
@@ -159,7 +181,6 @@ type FrameworkExportDependencies struct {
 	CoreAdapter      CoreAdapter
 	EventSink        EventSink
 	ProjectFileStore FileStore
-	PhaseService     PhaseService // optional: reads the saved difficulty number for thinking levels
 }
 
 // BuildSettings are the folder and random source of a build.
@@ -183,33 +204,10 @@ type NodeTestGenerator interface {
 	BuildPlan(node designmodels.SpecNode, spec *designmodels.WorkflowSpec) (NodeTestPlan, []FixtureStub)
 }
 
-// CheckExampleRunner runs one already compiled step on an input example and returns its output.
-// The build uses the product runtime when it is available, else Go samples the step's schema.
-type CheckExampleRunner interface {
-	RunExample(ctx context.Context, request ExampleRunRequest) (json.RawMessage, error)
-}
-
-// ExampleRunRequest is one step and input example for CheckExampleRunner.
-type ExampleRunRequest struct {
-	Spec   *designmodels.WorkflowSpec
-	Node   designmodels.SpecNode
-	Inputs json.RawMessage
-}
-
-// CheckExampleSettings configures generated check examples: an optional small model call and runtime.
-type CheckExampleSettings struct {
-	CoreAdapter      CoreAdapter
-	Model            string
-	Runner           CheckExampleRunner
-	WorkingDirectory string
-}
-
-// FixtureStub is one fixture file written only when it does not exist yet, or when it is a generated check
-// example whose input changed.
+// FixtureStub is one fixture file written only when it does not exist yet.
 type FixtureStub struct {
-	Path      string
-	Content   []byte
-	Generated bool // a generated check example; a generated file may be regenerated when its input changed
+	Path    string
+	Content []byte
 }
 
 // NodeTestPlan is the JSON every generated test file passes to its describe…Node call (§4.2). Field order is JSON order.

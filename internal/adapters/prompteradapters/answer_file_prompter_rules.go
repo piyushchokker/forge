@@ -3,7 +3,6 @@ package prompteradapters
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"harness_cli/internal/apperrors/sharederrors"
@@ -61,10 +60,11 @@ func MatchQuestionOption(question sharedmodels.Question, text string) (string, b
 }
 
 // ResolveAnswerTexts turns typed texts into normalised answer values, or returns ErrInvalidAnswer.
-// It is the non-person answer path, so a confirm question accepts only yes or no.
 func ResolveAnswerTexts(question sharedmodels.Question, texts []string) ([]string, error) {
-	if err := guardAnswerTextLengths(question, texts); err != nil {
-		return nil, err
+	for _, text := range texts {
+		if len(text) > MaxAnswerTextBytes {
+			return nil, sharederrors.NewErrInvalidAnswer(question.ID, text, ReasonTextIsTooLong)
+		}
 	}
 	switch question.Kind {
 	case sharedmodels.QuestionKindSingleChoice:
@@ -77,33 +77,6 @@ func ResolveAnswerTexts(question sharedmodels.Question, texts []string) ([]strin
 		return resolveFreeTexts(question, texts)
 	}
 	return nil, sharederrors.NewErrInvalidQuestion(question.ID, fmt.Sprintf(reasonKindIsNotKnown, question.Kind))
-}
-
-// ResolvePersonAnswerTexts resolves a person's typed answer: like ResolveAnswerTexts, but a confirm question
-// also accepts "use N" so Go can read a difficulty change typed at the signing question.
-func ResolvePersonAnswerTexts(question sharedmodels.Question, texts []string) ([]string, error) {
-	if err := guardAnswerTextLengths(question, texts); err != nil {
-		return nil, err
-	}
-	if question.Kind == sharedmodels.QuestionKindConfirm && len(texts) == 1 {
-		fields := strings.Fields(strings.ToLower(strings.TrimSpace(texts[0])))
-		if len(fields) == 2 && fields[0] == "use" {
-			if number, err := strconv.Atoi(fields[1]); err == nil && number >= 1 && number <= 5 {
-				return []string{"use " + strconv.Itoa(number)}, nil
-			}
-		}
-	}
-	return ResolveAnswerTexts(question, texts)
-}
-
-// guardAnswerTextLengths refuses any answer text over the size limit.
-func guardAnswerTextLengths(question sharedmodels.Question, texts []string) error {
-	for _, text := range texts {
-		if len(text) > MaxAnswerTextBytes {
-			return sharederrors.NewErrInvalidAnswer(question.ID, text, ReasonTextIsTooLong)
-		}
-	}
-	return nil
 }
 
 // DefaultAnswer returns the default answer and true, or false when the question has no default.
@@ -289,8 +262,7 @@ func resolveConfirmTexts(question sharedmodels.Question, texts []string) ([]stri
 	if len(texts) == 0 || strings.TrimSpace(texts[0]) == "" {
 		return nil, sharederrors.NewErrInvalidAnswer(question.ID, "", reasonNeedsAnAnswer)
 	}
-	lowerText := strings.ToLower(strings.TrimSpace(texts[0]))
-	switch lowerText {
+	switch strings.ToLower(strings.TrimSpace(texts[0])) {
 	case "y", "yes":
 		return []string{sharedmodels.ConfirmAnswerYes}, nil
 	case "n", "no":

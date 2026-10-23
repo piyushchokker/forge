@@ -2,10 +2,5 @@
   "schema_version": 1,
   "node_id": "review",
   "name": "missing_items",
-  "origin": "generated",
-  "inputs": {
-    "shape": {
-      "count": 1
-    }
-  }
+  "inputs": null
 }
