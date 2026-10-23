@@ -651,8 +651,3 @@ func verifyLadderLayerNames(report *verifymodels.VerifyReport) []string {
 	}
 	return names
 }
-
-func (service *verifyLadderFakePhaseService) SetDifficulty(sharedmodels.ComplexityScore) error {
-	return nil
-}
-func (service *verifyLadderFakePhaseService) SetThinkingFallback(string, string) error { return nil }

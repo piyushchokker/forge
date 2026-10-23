@@ -25,9 +25,9 @@
     },
     "style": {
       "enum": [
-        "simplest",
-        "cheapest",
-        "careful"
+        "conservative",
+        "balanced",
+        "autonomous"
       ]
     },
     "title": {

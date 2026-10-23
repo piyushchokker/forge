@@ -131,8 +131,7 @@ func (service *deployService) guardCompiledProjectExists() error {
 
 // guardFrameworkExportExists needs the picked framework's entry file in exports/<framework>/ when a run starts
 // that export: main.py for python, crewai and langgraph, src/main.ts for the Agent SDK. TypeScript and n8n run
-// the verified project, which guardCompiledProjectExists already checked. This only says that the scheduler has
-// something to start; that the export is the signed framework's is proven by the framework check of the deploy.
+// the verified project, which guardCompiledProjectExists already checked.
 func (service *deployService) guardFrameworkExportExists(framework string) error {
 	entryFile := ""
 	if intake.IsPythonFamilyFramework(framework) {

@@ -76,8 +76,6 @@ var expectedTranscriptFiles = []string{
 	"06_capability_not_supported.json",
 	"07_malformed_line.json",
 	"08_shutdown.json",
-	"12_hello_sdk_not_installed.json",
-	"13_hello_sdk_incomplete.json",
 }
 
 // jsonSchemaFile is the part of a JSON Schema file the tests read.

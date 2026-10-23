@@ -33,9 +33,6 @@ func newQuestionPanel(question sharedmodels.Question, reply chan types.QuestionR
 	panel.FreeText = textinput.New()
 	panel.FreeText.Prompt = GlyphPrompt + " "
 	panel.FreeText.Placeholder = panel.suggestion()
-	if question.Kind == sharedmodels.QuestionKindConfirm {
-		panel.FreeText.Placeholder = "or type use 4"
-	}
 	panel.FreeText.Width = safeWidth(width - 8)
 	panel.FreeText.Focus()
 	panel.cursor = panel.startingCursor()
@@ -87,11 +84,6 @@ func (panel *questionPanel) isFreeText() bool {
 	return len(panel.options) == 0
 }
 
-// isConfirm reports whether the question is a yes/no confirmation that also accepts a typed "use N".
-func (panel *questionPanel) isConfirm() bool {
-	return panel.question.Kind == sharedmodels.QuestionKindConfirm
-}
-
 // handleKey moves the cursor, ticks a choice or types, and returns the reply once the answer is valid.
 func (panel *questionPanel) handleKey(key tea.KeyMsg) (*types.QuestionReply, tea.Cmd) {
 	if key.String() == "enter" {
@@ -105,32 +97,8 @@ func (panel *questionPanel) handleKey(key tea.KeyMsg) (*types.QuestionReply, tea
 		panel.FreeText, command = panel.FreeText.Update(key)
 		return nil, command
 	}
-	if panel.isConfirm() {
-		return panel.handleConfirmKey(key)
-	}
 	panel.moveOrTick(key.String())
 	return nil, nil
-}
-
-// handleConfirmKey keeps the yes/no choices while letting the user type an answer such as "use 4".
-func (panel *questionPanel) handleConfirmKey(key tea.KeyMsg) (*types.QuestionReply, tea.Cmd) {
-	keyName := key.String()
-	if strings.TrimSpace(panel.FreeText.Value()) == "" {
-		switch keyName {
-		case "up", "k", "shift+tab", "down", "j", "tab":
-			panel.moveOrTick(keyName)
-			return nil, nil
-		case " ":
-			return nil, nil
-		}
-		if len(keyName) == 1 && keyName[0] >= '1' && keyName[0] <= '9' {
-			panel.jumpToNumber(keyName)
-			return nil, nil
-		}
-	}
-	var command tea.Cmd
-	panel.FreeText, command = panel.FreeText.Update(key)
-	return nil, command
 }
 
 // moveOrTick handles the arrow keys, space and the number keys of a choice question.
@@ -193,7 +161,7 @@ func (panel *questionPanel) submitTexts(texts []string) *types.QuestionReply {
 			return &types.QuestionReply{Answer: defaultAnswer}
 		}
 	}
-	values, err := prompteradapters.ResolvePersonAnswerTexts(panel.question, texts)
+	values, err := prompteradapters.ResolveAnswerTexts(panel.question, texts)
 	if err != nil {
 		panel.Reason = prompteradapters.InvalidAnswerReason(err)
 		return nil
@@ -204,9 +172,6 @@ func (panel *questionPanel) submitTexts(texts []string) *types.QuestionReply {
 // answerTexts returns what the user chose or typed.
 func (panel *questionPanel) answerTexts() []string {
 	if panel.isFreeText() {
-		return prompteradapters.SplitQuestionText(panel.question, panel.FreeText.Value())
-	}
-	if panel.isConfirm() && strings.TrimSpace(panel.FreeText.Value()) != "" {
 		return prompteradapters.SplitQuestionText(panel.question, panel.FreeText.Value())
 	}
 	if panel.question.Kind != sharedmodels.QuestionKindMultiChoice {
@@ -266,9 +231,6 @@ func (panel *questionPanel) choiceLines(styles sessionStyles) []string {
 			lines = append(lines, "     "+styles.dim.Render(option.Description))
 		}
 	}
-	if panel.isConfirm() {
-		lines = append(lines, "", panel.FreeText.View())
-	}
 	return lines
 }
 
@@ -282,9 +244,6 @@ func (panel *questionPanel) KeyHint() string {
 	}
 	if panel.question.Kind == sharedmodels.QuestionKindMultiChoice {
 		return "space to tick · enter to submit · ↑/↓ to move · esc to interrupt"
-	}
-	if panel.isConfirm() {
-		return "enter to select · type use 4 to change · ↑/↓ or 1-9 to move · esc to interrupt"
 	}
 	return "enter to select · ↑/↓ or 1-9 to move · esc to interrupt"
 }

@@ -29,7 +29,7 @@ import (
 
 // Fixed settings of the pipeline (spec S69 §4.2, D12).
 const (
-	pipelineDesignVariantCount   = 1
+	pipelineDesignVariantCount   = 3
 	pipelineDefaultProjectName   = "workflow"
 	maxPipelineProjectNameLength = 60
 	pipelineFinishedHint         = "forge deploy --target local-cron"
@@ -401,24 +401,9 @@ func (service *pipelineService) askToSignIntent(intent *intakemodels.IntentContr
 		return "", false, err
 	}
 	question.Why = shared.FrameworkSignLine(framework, isFromLogin) + " · " + question.Why
-	if service.dependencies.PhaseService != nil {
-		if state, stateError := service.dependencies.PhaseService.CurrentState(); stateError == nil && state != nil && state.Difficulty != nil {
-			question.Why += "\n" + intake.FormatComplexity(state.Difficulty)
-		}
-	}
 	answer, err := prompter.Ask(question)
 	if err != nil {
 		return "", false, err
-	}
-	if prompteradapters.AsksPerson(prompter) {
-		if number, isChange := intake.ParseUseDifficulty(answer.Values); isChange {
-			if service.dependencies.PhaseService != nil {
-				if err := intake.SetUserDifficulty(service.dependencies.PhaseService, number); err != nil {
-					return "", false, err
-				}
-			}
-			return framework, true, nil
-		}
 	}
 	return framework, pipelineSignAnswerIsYes(answer), nil
 }
@@ -462,7 +447,7 @@ func (service *pipelineService) runResearchStep(ctx context.Context, run *pipeli
 	if err != nil {
 		return err
 	}
-	if _, err := service.dependencies.ResearchFacetService.RunFacets(shared.WithPersonRequest(ctx, prompteradapters.AsksPerson(run.prompter)), intent); err != nil {
+	if _, err := service.dependencies.ResearchFacetService.RunFacets(ctx, intent); err != nil {
 		return err
 	}
 	// 5. Check the quote of every claim not verified yet, also those a crash left behind (D11).
@@ -509,7 +494,7 @@ func (service *pipelineService) decideGapsUnlessResearchPassed(run *pipelineRun)
 	return service.dependencies.GapService.DecideGaps(run.prompter)
 }
 
-// runDesignStep proposes one variant and lets the user accept, change or ask for alternatives through the prompter.
+// runDesignStep proposes three variants and lets the user pick one through the prompter.
 func (service *pipelineService) runDesignStep(ctx context.Context, run *pipelineRun) error {
 	_, err := service.dependencies.DesignService.RunDesign(ctx, pipelineDesignVariantCount, run.prompter)
 	return err

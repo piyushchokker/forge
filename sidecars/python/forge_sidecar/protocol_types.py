@@ -17,7 +17,6 @@ class HelloResult(TypedDict):
     language: str
     sdk_version: str
     capabilities: list[str]
-    unavailable: NotRequired[dict]
 
 
 class AgentRunParams(TypedDict):
@@ -36,7 +35,6 @@ class AgentRunParams(TypedDict):
     output_schema_json: NotRequired[dict | None]
     resume_session_id: NotRequired[str]
     working_directory: NotRequired[str]
-    thinking_level: NotRequired[str]
 
 
 class SessionModelUsage(TypedDict):
@@ -46,7 +44,6 @@ class SessionModelUsage(TypedDict):
     input_tokens: int
     output_tokens: int
     thinking_tokens: int
-    thinking_tokens_known: bool
     cache_read_tokens: int
     cache_write_tokens: int
     web_search_requests: NotRequired[int]

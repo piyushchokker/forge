@@ -208,7 +208,7 @@ func signTestIntentForLanggraph(t *testing.T, fixture *deployServiceFixture) {
 	fixture.specService.spec.Target = intent.Target
 }
 
-// A run is checked once at its start, without a person, before it runs anything.
+// D43: a run hands the framework of the deployment record to the check, so the three frameworks are compared.
 func TestARunIsCheckedWithTheDeployedFramework(t *testing.T) {
 	for _, scheduled := range []bool{true, false} {
 		fixture := deployDueFixture(t)
@@ -221,8 +221,8 @@ func TestARunIsCheckedWithTheDeployedFramework(t *testing.T) {
 		_, err := fixture.build().StartRun(context.Background(), scheduled)
 
 		requireFrameworkMismatch(t, err, changeService)
-		if !reflect.DeepEqual(changeService.GuardCalls, []string{"run start"}) {
-			t.Errorf("scheduled %v: guard calls = %v, want one run start check", scheduled, changeService.GuardCalls)
+		if !reflect.DeepEqual(changeService.DeployedFrameworks, []string{"langgraph"}) {
+			t.Errorf("scheduled %v: checked %v, want langgraph once", scheduled, changeService.DeployedFrameworks)
 		}
 	}
 }

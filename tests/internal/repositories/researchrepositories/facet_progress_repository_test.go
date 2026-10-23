@@ -2,10 +2,7 @@ package researchrepositories_test
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -53,7 +50,7 @@ func facetProgressTestOutput() *researchmodels.FacetOutput {
 	claim.CheckedAt = nil
 	claim.SchemaVersion = researchmodels.CurrentClaimSchemaVersion
 	return &researchmodels.FacetOutput{
-		SchemaVersion: researchmodels.CurrentFacetOutputSchemaVersion,
+		SchemaVersion: researchmodels.CurrentFacetProgressSchemaVersion,
 		Facet:         researchmodels.ClaimFacetLegal,
 		RunID:         facetProgressTestRunID,
 		Claims:        []researchmodels.Claim{claim},
@@ -86,14 +83,10 @@ func facetProgressRequireUnsupported(t *testing.T, err error, fileName string, f
 	if !errors.As(err, &versionError) {
 		t.Fatalf("expected ErrUnsupportedFacetProgressVersion, got %T: %v", err, err)
 	}
-	expectedSupported := 1
-	if strings.Contains(fileName, "facet_outputs") {
-		expectedSupported = researchmodels.CurrentFacetOutputSchemaVersion
-	}
-	if versionError.FileName != fileName || versionError.FoundVersion != foundVersion || versionError.SupportedVersion != expectedSupported {
+	if versionError.FileName != fileName || versionError.FoundVersion != foundVersion || versionError.SupportedVersion != 1 {
 		t.Errorf("unexpected version error %+v", *versionError)
 	}
-	expectedMessage := fileName + " has schema_version " + fmt.Sprint(foundVersion) + ", but this forge reads up to " + fmt.Sprint(expectedSupported) + " (upgrade forge)"
+	expectedMessage := fileName + " has schema_version 2, but this forge reads up to 1 (upgrade forge)"
 	if err.Error() != expectedMessage {
 		t.Errorf("expected message %q, got %q", expectedMessage, err.Error())
 	}
@@ -167,8 +160,8 @@ func TestFacetProgressRepositoryRoundTripsAndRejectsBadFiles(t *testing.T) {
 			if progress != nil {
 				t.Errorf("expected no progress, got %+v", progress)
 			}
-			if testCase.expectedVersion != 0 {
-				facetProgressRequireUnsupported(t, err, facetProgressTestFile, testCase.expectedVersion)
+			if testCase.expectedVersion == 2 {
+				facetProgressRequireUnsupported(t, err, facetProgressTestFile, 2)
 				return
 			}
 			_ = facetProgressRequireCorrupt(t, err, facetProgressTestFile)
@@ -183,7 +176,7 @@ func TestFacetProgressRepositoryRoundTripsAndRejectsBadFiles(t *testing.T) {
 		{name: "not JSON", content: "{"},
 		{name: "unknown key", content: `{"schema_version":1,"facet":"legal","run_id":"r","claims":[],"verified":true}`},
 		{name: "no schema_version", content: `{"facet":"legal","run_id":"r","claims":[]}`},
-		{name: "schema_version 3", content: `{"schema_version":3,"facet":"legal","run_id":"r","claims":[]}`, expectedVersion: 3},
+		{name: "schema_version 2", content: `{"schema_version":2,"facet":"legal","run_id":"r","claims":[]}`, expectedVersion: 2},
 	}
 	for _, testCase := range badOutputFiles {
 		t.Run("legal.json "+testCase.name, func(t *testing.T) {
@@ -195,8 +188,8 @@ func TestFacetProgressRepositoryRoundTripsAndRejectsBadFiles(t *testing.T) {
 			if output != nil {
 				t.Errorf("expected no output, got %+v", output)
 			}
-			if testCase.expectedVersion != 0 {
-				facetProgressRequireUnsupported(t, err, facetProgressTestLegalFile, testCase.expectedVersion)
+			if testCase.expectedVersion == 2 {
+				facetProgressRequireUnsupported(t, err, facetProgressTestLegalFile, 2)
 				return
 			}
 			_ = facetProgressRequireCorrupt(t, err, facetProgressTestLegalFile)
@@ -234,25 +227,6 @@ func TestFacetProgressRepositoryRoundTripsAndRejectsBadFiles(t *testing.T) {
 			t.Errorf("expected the disk error twice, got %v and %v", progressError, outputError)
 		}
 	})
-}
-
-// F06/S04-039: an old version-1 staged facet output with "claim" still loads and gets the new shape.
-func TestFindFacetOutputMigratesTheV1Fixture(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "fixtures", "facet_output_v1.json"))
-	if err != nil {
-		t.Fatalf("reading the v1 facet output fixture failed: %v", err)
-	}
-	store := storage.NewMemoryFileStore()
-	writeStoredText(t, store, facetProgressTestLegalFile, string(data))
-
-	output, err := researchrepositories.NewFacetProgressRepository(store).FindFacetOutput(researchmodels.ClaimFacetLegal)
-
-	if err != nil {
-		t.Fatalf("expected the old staged output to load, got %v", err)
-	}
-	if output.SchemaVersion != researchmodels.CurrentFacetOutputSchemaVersion || len(output.Claims) != 1 || output.Claims[0].Fact == "" || output.Claims[0].Meaning != "" {
-		t.Errorf("expected the v1 output migrated with its fact, got %+v", output)
-	}
 }
 
 // T03
