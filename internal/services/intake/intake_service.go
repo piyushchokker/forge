@@ -105,19 +105,14 @@ type intakeProgress struct {
 	runIdentifier       string                           // the run id of every question and answer event
 	useSavedAnswers     bool                             // false for an --answers file run: the file alone answers
 	plainSlots          map[string]bool                  // slots the user forgot or changed: never pre-filled from the goal or reworded
+	askedAnyQuestion    bool                             // true once the interview asked any question (unclear wishes stay counted)
 }
 
 // RunIntake interviews the user about the goal and saves .forge/intent.yaml as an unsigned draft.
 func (service *intakeService) RunIntake(ctx context.Context, request requests.IntakeRequest, prompter types.Prompter) (*intakemodels.IntentContract, error) {
-	// 1. Check the input; the goal is used trimmed everywhere. The framework fixed at login cannot be changed here.
-	request, err := PrepareIntakeRequest(service.dependencies.Config, request)
+	// 1-2. Check the input, the goal is used trimmed everywhere, and the project and phase must be ready.
+	request, goal, err := service.prepareIntakeRequest(request)
 	if err != nil {
-		return nil, err
-	}
-	goal := strings.TrimSpace(request.Goal)
-	// 2. The project must exist, a signed intent is never replaced by a new interview, and the intake phase
-	//    starts (or resumes after an interrupted run).
-	if err := service.prepareIntakePhase(); err != nil {
 		return nil, err
 	}
 	// 5. Ask the use policy before anything else; a refusal blocks the phase.
@@ -136,12 +131,21 @@ func (service *intakeService) RunIntake(ctx context.Context, request requests.In
 	if err != nil {
 		return nil, err
 	}
-	// 8. Interview the user, round by round (with --use-defaults, every default is taken first), then take the
+	intent.DeepResearch = shared.DeepResearchRequested(goal) && prompteradapters.AsksPerson(prompter)
+	// 8. Score the request right after the prompt with what Go knows, so intake already has a number.
+	if err := service.saveProvisionalComplexity(); err != nil {
+		return nil, err
+	}
+	// 9. Interview the user, round by round (with --use-defaults, every default is taken first), then take the
 	//    default of every slot the interview left open.
 	if err := service.interviewAndAssumeDefaults(ctx, intent, recipe, request.UseDefaults, prompter, progress); err != nil {
 		return nil, err
 	}
-	// 10. Turn the answers into the structured intent fields.
+	// 10. Score again after the last answer, because answers change the facts; the number is then fixed for the run.
+	if err := service.updateComplexity(ctx, intent, progress); err != nil {
+		return nil, err
+	}
+	// 11. Turn the answers into the structured intent fields.
 	service.fillStructuredFields(intent)
 	// 11. A regulated goal never leaves intake with autonomy above L1.
 	if err := service.applyRegulatedVerdict(intent, verdict); err != nil {
@@ -157,6 +161,22 @@ func (service *intakeService) RunIntake(ctx context.Context, request requests.In
 	}
 	// 14. Report what still stops the draft from being signed.
 	return service.finishIntakeDraft(intent, recipe, progress)
+}
+
+// prepareIntakeRequest validates the input, trims the goal and starts or resumes the intake phase.
+func (service *intakeService) prepareIntakeRequest(request requests.IntakeRequest) (requests.IntakeRequest, string, error) {
+	// The framework fixed at login cannot be changed here.
+	request, err := PrepareIntakeRequest(service.dependencies.Config, request)
+	if err != nil {
+		return request, "", err
+	}
+	goal := strings.TrimSpace(request.Goal)
+	// The project must exist, a signed intent is never replaced by a new interview, and the intake phase
+	// starts (or resumes after an interrupted run).
+	if err := service.prepareIntakePhase(); err != nil {
+		return request, "", err
+	}
+	return request, goal, nil
 }
 
 // prepareIntakePhase checks the project exists and the intent is not signed, then starts the intake phase.
@@ -531,6 +551,7 @@ func intakeSlotsByID(states []intakemodels.SlotState) map[string]intakemodels.Re
 // askWithRetries asks one question until the answer is accepted, at most maxAnswerAttempts times.
 func (service *intakeService) askWithRetries(ctx context.Context, intent *intakemodels.IntentContract, slot intakemodels.RecipeSlot, question sharedmodels.Question, prompter types.Prompter, progress *intakeProgress) error {
 	progress.questionsAsked++
+	progress.askedAnyQuestion = true
 	// The default offered to the user is the one a default answer means (a pre-filled value when confirming).
 	slot.Default = question.Default
 	rejectionReason := ""
@@ -691,7 +712,8 @@ type intakeFilledSlotData struct {
 // requestQuestionProposal asks the interviewer once for prefills and better wording. A failed or unusable
 // call is logged and ignored: the engine's own questions are then asked (D06).
 func (service *intakeService) requestQuestionProposal(ctx context.Context, intent *intakemodels.IntentContract, states []intakemodels.SlotState, progress *intakeProgress) error {
-	prompt, err := buildIntakePrompt(intakeTaskProposeQuestions, buildIntakeProposalData(intent, states), intakeRulesProposeQuestions)
+	card := service.intakeTaskCard(intent, intakeTaskProposeQuestions+": ask the interview questions and pre-fill only what the goal states outright", "planning the workflow, building, research and choosing a framework", "a slot whose answer is not in the goal or saved answers", "JSON with prefills and reworded questions")
+	prompt, err := buildIntakePrompt(intakeTaskProposeQuestions, buildIntakeProposalData(intent, states), intakeRulesProposeQuestions, card)
 	if err != nil {
 		return err
 	}
@@ -807,6 +829,14 @@ func (service *intakeService) rewordQuestion(question sharedmodels.Question, pro
 // output may be used; a model failure is logged and returns false (D06); cancellation and a broken
 // install (profile errors) are returned as errors.
 func (service *intakeService) runInterviewerCall(ctx context.Context, task string, prompt string, schemaJSON []byte, progress *intakeProgress) (json.RawMessage, bool, error) {
+	return service.runInterviewerModelCall(ctx, task, prompt, schemaJSON, types.ModelRoleInterviewer, true, progress)
+}
+
+// runInterviewerModelCall is the one interviewer call path: it loads the profile, stops when the shared token budget
+// is spent, runs with the remaining budget and counts the result's tokens in progress. Cancellation is returned as
+// an error, never swallowed; other model failures fall back as skipped.
+func (service *intakeService) runInterviewerModelCall(ctx context.Context, task string, prompt string, schemaJSON []byte,
+	role string, profileTools bool, progress *intakeProgress) (json.RawMessage, bool, error) {
 	// 1. Load the interviewer profile and its system prompt.
 	profile, err := service.dependencies.ProfileService.GetProfile(sharedmodels.ProfileInterviewer)
 	if err != nil {
@@ -817,7 +847,11 @@ func (service *intakeService) runInterviewerCall(ctx context.Context, task strin
 		return nil, false, err
 	}
 	// 2. Skip the call when the interview's tokens are spent.
-	tokensLeft := profile.TokenBudget - progress.tokensUsed
+	tokensUsed := 0
+	if progress != nil {
+		tokensUsed = progress.tokensUsed
+	}
+	tokensLeft := profile.TokenBudget - tokensUsed
 	if tokensLeft <= 0 {
 		service.warnInterviewerCallSkipped(task, intakeSkipTokenBudgetSpent)
 		return nil, false, nil
@@ -828,11 +862,17 @@ func (service *intakeService) runInterviewerCall(ctx context.Context, task strin
 	}
 	// 3. Run it with its own time limit; the caller's cancellation always wins.
 	request := service.buildInterviewerRequest(profile, systemPrompt, prompt, schemaJSON, runIdentifier, tokensLeft)
+	if !profileTools {
+		request.AllowedTools = []string{}
+		request.WriteAllowlist = []string{}
+	}
 	callContext, cancelCall := context.WithTimeout(ctx, service.interviewerCallTimeout())
 	defer cancelCall()
-	result, runError := shared.RunHelperModel(callContext, service.dependencies.CoreAdapter, request, types.ModelRoleInterviewer,
-		service.dependencies.EventSink, service.currentTime)
-	progress.tokensUsed += result.Usage.InputTokens + result.Usage.OutputTokens
+	result, runError := shared.RunModelCall(callContext, service.dependencies.CoreAdapter, request, role,
+		shared.ThinkingTaskForm, service.dependencies.EventSink, service.currentTime, service.dependencies.PhaseService, service.logger)
+	if progress != nil {
+		progress.tokensUsed += result.Usage.InputTokens + result.Usage.OutputTokens
+	}
 	if err := isIntakeCancelled(ctx); err != nil {
 		return nil, false, err
 	}
@@ -846,7 +886,7 @@ func (service *intakeService) runInterviewerCall(ctx context.Context, task strin
 
 // buildInterviewerRequest fills the agent run request from the interviewer profile (spec S29 §4.5).
 func (service *intakeService) buildInterviewerRequest(profile *sharedmodels.AgentProfile, systemPrompt string, prompt string, schemaJSON []byte, runIdentifier string, tokensLeft int) types.AgentRunRequest {
-	return types.AgentRunRequest{
+	request := types.AgentRunRequest{
 		RunID:            runIdentifier,
 		ProfileName:      sharedmodels.ProfileInterviewer,
 		SystemPrompt:     systemPrompt,
@@ -859,6 +899,10 @@ func (service *intakeService) buildInterviewerRequest(profile *sharedmodels.Agen
 		OutputSchemaJSON: schemaJSON,
 		WorkingDirectory: service.settings.WorkingDirectory,
 	}
+	shared.ApplyTaskPolicy(&request, shared.TaskPolicyOptions{
+		Task: shared.TaskQuestions, Role: sharedmodels.ProfileInterviewer, Profile: *profile,
+	})
+	return request
 }
 
 // interviewerCallTimeout is the configured time limit per call, or the 120 s default.
@@ -891,14 +935,14 @@ func (service *intakeService) warnInterviewerCallSkipped(task string, reason str
 	service.logger.Warn("interviewer call skipped", "task", task, "reason", reason)
 }
 
-// buildIntakePrompt lays out one interviewer prompt: the task, the data warning, one data block, the rules.
-func buildIntakePrompt(task string, data any, taskRules string) (string, error) {
+// buildIntakePrompt lays out one interviewer prompt: the task card, the data warning, one data block, the rules.
+func buildIntakePrompt(task string, data any, taskRules string, card string) (string, error) {
 	dataBlock, err := buildIntakeDataBlock(data)
 	if err != nil {
 		return "", err
 	}
 	lines := []string{"Task: " + task + ".", intakePromptDataWarning, dataBlock, taskRules, intakePromptLastLine}
-	return strings.Join(lines, "\n") + "\n", nil
+	return shared.PrependTaskCard(card, strings.Join(lines, "\n")+"\n"), nil
 }
 
 // buildIntakeDataBlock wraps the data in <forge_data> tags. json.Marshal escapes <, > and & as the
@@ -1057,7 +1101,7 @@ func (service *intakeService) draftCriteria(ctx context.Context, intent *intakem
 	for _, assumption := range intent.Assumptions {
 		data.Slots = append(data.Slots, intakeAnsweredSlotData{Slot: assumption.Slot, Value: assumption.Value, Assumed: assumption.Assumed})
 	}
-	proposal, isUsable, err := service.requestCriteria(ctx, intakeTaskDraftCriteria, data, intakeRulesDraftCriteria, progress)
+	proposal, isUsable, err := service.requestCriteria(ctx, intent, intakeTaskDraftCriteria, data, intakeRulesDraftCriteria, progress)
 	if err != nil || !isUsable {
 		return err
 	}
@@ -1082,7 +1126,7 @@ func (service *intakeService) rewriteUntestableCriteria(ctx context.Context, int
 			return nil
 		}
 		data := buildIntakeRewriteData(intent, untestableCriteria)
-		proposal, isUsable, err := service.requestCriteria(ctx, intakeTaskRewriteCriteria, data, intakeRulesRewriteCriteria, progress)
+		proposal, isUsable, err := service.requestCriteria(ctx, intent, intakeTaskRewriteCriteria, data, intakeRulesRewriteCriteria, progress)
 		if err != nil || !isUsable {
 			return err
 		}
@@ -1128,8 +1172,9 @@ func (service *intakeService) replaceRewrittenCriteria(intent *intakemodels.Inte
 }
 
 // requestCriteria makes one criteria call and decodes its answer. It returns false when the answer is unusable.
-func (service *intakeService) requestCriteria(ctx context.Context, task string, data any, taskRules string, progress *intakeProgress) (intakeCriteriaProposal, bool, error) {
-	prompt, err := buildIntakePrompt(task, data, taskRules)
+func (service *intakeService) requestCriteria(ctx context.Context, intent *intakemodels.IntentContract, task string, data any, taskRules string, progress *intakeProgress) (intakeCriteriaProposal, bool, error) {
+	card := service.intakeTaskCard(intent, task+": write checkable success criteria", "planning the workflow, research, building and testing it", "a vague wish that is not a checkable criterion", "JSON with criteria that pass the schema")
+	prompt, err := buildIntakePrompt(task, data, taskRules, card)
 	if err != nil {
 		return intakeCriteriaProposal{}, false, err
 	}

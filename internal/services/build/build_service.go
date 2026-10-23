@@ -118,8 +118,8 @@ func (service *buildService) Build(ctx context.Context) (buildmodels.BuildResult
 	}
 	run.specHash = compileResult.SpecHash
 	result := newBuildResult(run, compileResult)
-	// 6. Generate every node's L1 tests.
-	testFiles, err := service.testGenerationService.GenerateNodeTests(run.spec, service.projectFileStore)
+	// 6. Generate every node's L1 tests; a check node's model call waits until its earlier bodies exist.
+	testFiles, err := service.generateBuildNodeTests(run.spec)
 	if err != nil {
 		return service.finishBuild(result, err)
 	}
@@ -141,6 +141,14 @@ func (service *buildService) Build(ctx context.Context) (buildmodels.BuildResult
 	}
 	result.GateApproved = true
 	return service.finishBuild(result, nil)
+}
+
+// generateBuildNodeTests writes the first build's tests, keeping the check model call for the refresh.
+func (service *buildService) generateBuildNodeTests(spec *designmodels.WorkflowSpec) ([]string, error) {
+	if preparer, ok := service.testGenerationService.(buildNodeTestPreparer); ok {
+		return preparer.GenerateBuildNodeTests(spec, service.projectFileStore)
+	}
+	return service.testGenerationService.GenerateNodeTests(spec, service.projectFileStore)
 }
 
 // guardBuildRunCanPay runs the checks that must pass before the first paid builder run: every body path is on the
@@ -258,6 +266,16 @@ func newBuildResult(run *buildRun, compileResult buildmodels.CompileResult) buil
 	}
 }
 
+// buildNodeTestPreparer writes the first build's tests without the check model call.
+type buildNodeTestPreparer interface {
+	GenerateBuildNodeTests(spec *designmodels.WorkflowSpec, out types.FileStore) ([]string, error)
+}
+
+// checkExampleRefresher regenerates one check node's generated examples once the earlier step bodies exist.
+type checkExampleRefresher interface {
+	RefreshCheckExamples(ctx context.Context, spec *designmodels.WorkflowSpec, out types.FileStore, nodeID string) error
+}
+
 // buildEveryNode builds the nodes in spec order and stops at the first one that does not pass.
 func (service *buildService) buildEveryNode(ctx context.Context, run *buildRun, result *buildmodels.BuildResult) error {
 	for index, node := range run.spec.Nodes {
@@ -285,6 +303,15 @@ func (service *buildService) emitBuildProgress(done int, total int) {
 
 // buildOneNode is one node's step: reuse a marked body that still passes, else ask the builder, write and test.
 func (service *buildService) buildOneNode(ctx context.Context, run *buildRun, node designmodels.SpecNode, record *buildmodels.NodeBuildRecord) error {
+	// A check node's examples come from the earlier step bodies, which are built by now.
+	if node.Kind == designmodels.NodeKindCheck {
+		if refresher, ok := service.testGenerationService.(checkExampleRefresher); ok {
+			if err := refresher.RefreshCheckExamples(ctx, run.spec, service.projectFileStore, node.ID); err != nil {
+				service.logger.Error("refreshing check examples failed", "node_id", node.ID, "error", err)
+				return err
+			}
+		}
+	}
 	// Templated nodes have no body: only their L1 tests run.
 	if !NodeKindHasBody(node.Kind) {
 		record.Action = buildmodels.NodeBuildTemplated
@@ -398,7 +425,8 @@ func (service *buildService) runBuilderOnce(ctx context.Context, run *buildRun, 
 		return buildmodels.NodeBodyOutput{}, "", err
 	}
 	request := service.builderRequest(run, runID, BuildNodePrompt(promptInput), allowedPaths)
-	runResult, runError := service.coreAdapter.Run(ctx, request, service.eventSink)
+	runResult, runError := shared.RunModelCall(ctx, service.coreAdapter, request, types.ModelRoleBuildNode,
+		shared.ThinkingTaskSmallFunction, service.eventSink, service.currentTime, service.phaseService, service.logger)
 	// Every run counts, even a failed one. The event sink already adds its cost to the project (D07).
 	record.BuilderRuns++
 	record.CostUSD += runResult.Usage.CostUSD
@@ -426,19 +454,21 @@ func (service *buildService) newBuildRunID() (string, error) {
 
 // builderRequest is the §4.4 request: read-only tools, the node's own paths, the node_body schema, a fresh session.
 func (service *buildService) builderRequest(run *buildRun, runID string, prompt string, allowedPaths []string) types.AgentRunRequest {
-	return types.AgentRunRequest{
+	request := types.AgentRunRequest{
 		RunID:            runID,
 		ProfileName:      sharedmodels.ProfileBuilder,
 		SystemPrompt:     run.systemPrompt,
 		Prompt:           prompt,
 		Model:            run.profile.Model,
-		AllowedTools:     ReadOnlyBuilderTools(run.profile.AllowedTools),
 		WriteAllowlist:   allowedPaths,
-		MaxTurns:         run.profile.MaxTurns,
 		TokenBudget:      run.profile.TokenBudget,
 		OutputSchemaJSON: assets.NodeBodySchemaJSON,
 		WorkingDirectory: service.settings.ProjectDirectory,
 	}
+	shared.ApplyTaskPolicy(&request, shared.TaskPolicyOptions{
+		Task: shared.TaskBuilderNewStep, Role: sharedmodels.ProfileBuilder, Profile: *run.profile,
+	})
+	return request
 }
 
 // testNode runs the L1 tests of a node whose kind has them, and stops the build when they do not pass.
