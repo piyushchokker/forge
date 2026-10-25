@@ -28,6 +28,7 @@ import (
 	"harness_cli/internal/models/verifymodels"
 	"harness_cli/internal/requests"
 	"harness_cli/internal/services/build"
+	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
@@ -61,35 +62,37 @@ const (
 )
 
 type simulationService struct {
-	phaseService         types.PhaseService
-	specService          types.SpecService
-	intentService        types.IntentService
-	simulationRepository types.SimulationRepository
-	nodeRunner           types.NodeRunner
-	secretEnvFileService types.SecretEnvFileService
-	eventSink            types.EventSink
-	eventRunID           func() string
-	environmentChecker   types.ProductEnvironmentChecker
-	settings             types.SimulationSettings
-	logger               *slog.Logger
-	currentTime          func() time.Time
+	phaseService           types.PhaseService
+	specService            types.SpecService
+	intentService          types.IntentService
+	simulationRepository   types.SimulationRepository
+	nodeRunner             types.NodeRunner
+	secretEnvFileService   types.SecretEnvFileService
+	frameworkChangeService types.FrameworkChangeService
+	eventSink              types.EventSink
+	eventRunID             func() string
+	environmentChecker     types.ProductEnvironmentChecker
+	settings               types.SimulationSettings
+	logger                 *slog.Logger
+	currentTime            func() time.Time
 }
 
 // NewSimulationService is the factory for SimulationService.
 func NewSimulationService(dependencies types.SimulationDependencies, settings types.SimulationSettings, logger *slog.Logger, currentTime func() time.Time) types.SimulationService {
 	return &simulationService{
-		phaseService:         dependencies.PhaseService,
-		specService:          dependencies.SpecService,
-		intentService:        dependencies.IntentService,
-		simulationRepository: dependencies.SimulationRepository,
-		nodeRunner:           dependencies.NodeRunner,
-		secretEnvFileService: dependencies.SecretEnvFileService,
-		eventSink:            dependencies.EventSink,
-		eventRunID:           dependencies.EventRunID,
-		environmentChecker:   dependencies.ProductEnvironmentChecker,
-		settings:             settings,
-		logger:               logger,
-		currentTime:          currentTime,
+		phaseService:           dependencies.PhaseService,
+		specService:            dependencies.SpecService,
+		intentService:          dependencies.IntentService,
+		simulationRepository:   dependencies.SimulationRepository,
+		nodeRunner:             dependencies.NodeRunner,
+		secretEnvFileService:   dependencies.SecretEnvFileService,
+		frameworkChangeService: dependencies.FrameworkChangeService,
+		eventSink:              dependencies.EventSink,
+		eventRunID:             dependencies.EventRunID,
+		environmentChecker:     dependencies.ProductEnvironmentChecker,
+		settings:               settings,
+		logger:                 logger,
+		currentTime:            currentTime,
 	}
 }
 
@@ -118,6 +121,9 @@ func (service *simulationService) SimulatePhase(ctx context.Context, request req
 	blockReason, outcomeError := simulationPhaseOutcome(run)
 	if blockReason == "" {
 		return run, outcomeError
+	}
+	if err := intake.GuardStage(ctx, service.frameworkChangeService, nil, intake.FrameworkStageSimulate, intake.FrameworkCheckEnd); err != nil {
+		return run, err
 	}
 	if err := service.phaseService.BlockPhase(sharedmodels.PhaseSimulate, blockReason); err != nil {
 		service.logger.Error("blocking the simulate phase failed", "run_id", run.RunID, "error", err)
@@ -196,6 +202,9 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 	run.TestedFolder, run.TestStatus = executionProgram.TestedFolder, executionProgram.Status
 	assertionInputs := simulationAssertionInputs{spec: spec, intent: intent, window: window, notifyConnector: findNotifyConnector(spec, intent), secretValues: harness.secretValues, explicitWindow: request.ExplicitWindow, plannedFires: expectedPlannedFires(spec.Trigger, window)}
 	service.judgeHarnessRun(run, harnessResult, runError, assertionInputs)
+	// The simulated project is the TypeScript one: the result of an export says that the export was not tested. It is
+	// the last note, because the first one after the settings explains the status in the error line.
+	run.Layer.Notes = append(run.Layer.Notes, intake.FrameworkTestNotes(intent)...)
 	// 8. Save the run (result.json, then latest.json) and log how it went.
 	if err := service.saveSimulationRun(run); err != nil {
 		return nil, err

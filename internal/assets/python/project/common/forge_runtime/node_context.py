@@ -61,6 +61,7 @@ class NodeContext:
     fired_at: object = None
     next_writes: list = dataclasses.field(default_factory=list)
     approvers: list = dataclasses.field(default_factory=list)
+    environment: dict = dataclasses.field(default_factory=dict)
     decide_approval: object = None
 
 
@@ -86,5 +87,6 @@ def create_node_context(options, node_id, outputs, surroundings=None):
         fired_at=surroundings.get("fired_at"),
         next_writes=surroundings.get("next_writes", []),
         approvers=surroundings.get("approvers", []),
+        environment=dict(getattr(options, "environment", {}) or {}),
         decide_approval=options.decide_approval,
     )

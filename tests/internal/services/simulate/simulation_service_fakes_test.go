@@ -352,18 +352,19 @@ func simulationXPostingIntent() *intakemodels.IntentContract {
 
 // simulationServiceFixture holds every fake one simulation service test needs.
 type simulationServiceFixture struct {
-	phaseService     *simulationFakePhaseService
-	specService      *simulationFakeSpecService
-	intentService    *simulationFakeIntentService
-	nodeRunner       *fakeSimulationNodeRunner
-	secretService    types.SecretEnvFileService // nil by default: the harness gets Forge's own environment
-	environmentCheck types.ProductEnvironmentChecker
-	forgeStore       types.FileStore
-	projectStore     types.FileStore
-	eventSink        *testutil.RecordingEventSink
-	settings         types.SimulationSettings
-	clock            func() time.Time
-	logOutput        *bytes.Buffer
+	phaseService           *simulationFakePhaseService
+	specService            *simulationFakeSpecService
+	intentService          *simulationFakeIntentService
+	nodeRunner             *fakeSimulationNodeRunner
+	secretService          types.SecretEnvFileService // nil by default: the harness gets Forge's own environment
+	environmentCheck       types.ProductEnvironmentChecker
+	forgeStore             types.FileStore
+	projectStore           types.FileStore
+	eventSink              *testutil.RecordingEventSink
+	frameworkChangeService *testutil.FakeFrameworkChangeService
+	settings               types.SimulationSettings
+	clock                  func() time.Time
+	logOutput              *bytes.Buffer
 }
 
 // newSimulationServiceFixture returns fakes for a passing x-posting week: built project, node v22.18.0.
@@ -388,8 +389,9 @@ func newSimulationServiceFixture(t *testing.T) *simulationServiceFixture {
 			RandomSource:     bytes.NewReader(simulationTestRandomBytes),
 			NodeCommand:      "node",
 		},
-		clock:     testutil.FixedClock(),
-		logOutput: &bytes.Buffer{},
+		clock:                  testutil.FixedClock(),
+		logOutput:              &bytes.Buffer{},
+		frameworkChangeService: &testutil.FakeFrameworkChangeService{},
 	}
 }
 
@@ -405,6 +407,7 @@ func (fixture *simulationServiceFixture) build() types.SimulationService {
 		SimulationRepository:      simulationRepository,
 		NodeRunner:                fixture.nodeRunner,
 		SecretEnvFileService:      fixture.secretService,
+		FrameworkChangeService:    fixture.frameworkChangeService,
 		EventSink:                 fixture.eventSink,
 		EventRunID:                func() string { return "run-simulate-progress" },
 		ProductEnvironmentChecker: fixture.environmentCheck,
@@ -485,4 +488,9 @@ func simulationExpectHarnessNotStarted(t *testing.T, fixture *simulationServiceF
 	if len(fixture.nodeRunner.runRequests) != 0 {
 		t.Errorf("expected the harness not to start, got %d runs", len(fixture.nodeRunner.runRequests))
 	}
+}
+
+// CurrentState returns the default state for this test phase service.
+func (service *simulationFakePhaseService) CurrentState() (*sharedmodels.ProjectState, error) {
+	return &sharedmodels.ProjectState{SchemaVersion: sharedmodels.CurrentProjectStateSchemaVersion, Name: "demo", Phase: sharedmodels.PhaseVerify}, nil
 }
