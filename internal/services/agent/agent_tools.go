@@ -27,7 +27,6 @@ import (
 	"harness_cli/internal/services/research"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/services/simulate"
-	"harness_cli/internal/services/verify"
 	"harness_cli/internal/types"
 )
 
@@ -233,24 +232,6 @@ func (toolbox *Toolbox) signIntent(ctx context.Context, _ json.RawMessage, promp
 	if err != nil {
 		return nil, err
 	}
-	question := signIntentConfirmQuestion(shownFramework, isFromLogin, toolbox.dependencies.PhaseService)
-	answer, err := prompter.Ask(question)
-	if err != nil {
-		return nil, err
-	}
-	if number, isChange := prompterDifficultyChange(prompter, answer); isChange {
-		return toolbox.signIntentWithDifficulty(ctx, signRequest, shownFramework, number)
-	}
-	if !isSignIntentConfirmed(answer) {
-		return "the user did not sign the intent; ask what they want to change", nil
-	}
-	// The yes covers the framework the question named, and only that one (D89, F1).
-	signRequest.ConfirmedFramework = shownFramework
-	return toolbox.dependencies.IntakeService.SignIntent(ctx, signRequest)
-}
-
-// signIntentConfirmQuestion builds the sign confirmation question with the framework and difficulty lines.
-func signIntentConfirmQuestion(shownFramework string, isFromLogin bool, phaseService types.PhaseService) sharedmodels.Question {
 	question := sharedmodels.Question{
 		ID:          signIntentQuestionID,
 		Kind:        sharedmodels.QuestionKindConfirm,
@@ -259,33 +240,12 @@ func signIntentConfirmQuestion(shownFramework string, isFromLogin bool, phaseSer
 		Default:     sharedmodels.ConfirmAnswerNo,
 		Recommended: sharedmodels.ConfirmAnswerYes,
 	}
-	if phaseService != nil {
-		if state, stateError := phaseService.CurrentState(); stateError == nil && state != nil && state.Difficulty != nil {
-			question.Why += "\n" + intake.FormatComplexity(state.Difficulty)
-		}
+	answer, err := prompter.Ask(question)
+	if err != nil {
+		return nil, err
 	}
-	return question
-}
-
-// prompterDifficultyChange returns the "use N" number when a person typed it, never from a scripted prompter.
-func prompterDifficultyChange(prompter types.Prompter, answer sharedmodels.Answer) (int, bool) {
-	if !prompteradapters.AsksPerson(prompter) {
-		return 0, false
-	}
-	return intake.ParseUseDifficulty(answer.Values)
-}
-
-// isSignIntentConfirmed reports whether the answer is exactly yes.
-func isSignIntentConfirmed(answer sharedmodels.Answer) bool {
-	return len(answer.Values) > 0 && answer.Values[0] == sharedmodels.ConfirmAnswerYes
-}
-
-// signIntentWithDifficulty saves the user's new difficulty number, then signs for the framework the question named.
-func (toolbox *Toolbox) signIntentWithDifficulty(ctx context.Context, signRequest requests.SignIntentRequest, shownFramework string, number int) (any, error) {
-	if toolbox.dependencies.PhaseService != nil {
-		if err := intake.SetUserDifficulty(toolbox.dependencies.PhaseService, number); err != nil {
-			return nil, err
-		}
+	if len(answer.Values) == 0 || answer.Values[0] != sharedmodels.ConfirmAnswerYes {
+		return "the user did not sign the intent; ask what they want to change", nil
 	}
 	// The yes covers the framework the question named, and only that one (D89, F1).
 	signRequest.ConfirmedFramework = shownFramework
@@ -546,13 +506,9 @@ type runVerifyOutput struct {
 	Blocked any `json:"blocked,omitempty"`
 }
 
-// runVerify runs the ladder and lets the fix loop repair it within its budget. The chat's prompter lets
-// Forge ask after two failed repairs whether to raise thinking.
-func (toolbox *Toolbox) runVerify(ctx context.Context, _ json.RawMessage, prompter types.Prompter) (any, error) {
-	outcome, err := toolbox.dependencies.FixLoopService.RunFixLoop(ctx, types.FixLoopRequest{
-		Verify: requests.VerifyRequest{}, MaxTries: verify.UseConfiguredFixTries, Prompter: prompter,
-	})
-	report, blockedReport := outcome.Verify.Report, outcome.Blocked
+// runVerify runs the ladder and lets the fix loop repair it within its budget.
+func (toolbox *Toolbox) runVerify(ctx context.Context, _ json.RawMessage, _ types.Prompter) (any, error) {
+	report, blockedReport, err := toolbox.dependencies.FixLoopService.VerifyUntilGreen(ctx, requests.VerifyRequest{})
 	if err != nil && blockedReport == nil {
 		return nil, err
 	}

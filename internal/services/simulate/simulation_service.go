@@ -71,7 +71,6 @@ type simulationService struct {
 	frameworkChangeService types.FrameworkChangeService
 	eventSink              types.EventSink
 	eventRunID             func() string
-	environmentChecker     types.ProductEnvironmentChecker
 	settings               types.SimulationSettings
 	logger                 *slog.Logger
 	currentTime            func() time.Time
@@ -89,7 +88,6 @@ func NewSimulationService(dependencies types.SimulationDependencies, settings ty
 		frameworkChangeService: dependencies.FrameworkChangeService,
 		eventSink:              dependencies.EventSink,
 		eventRunID:             dependencies.EventRunID,
-		environmentChecker:     dependencies.ProductEnvironmentChecker,
 		settings:               settings,
 		logger:                 logger,
 		currentTime:            currentTime,
@@ -156,12 +154,8 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 	if err != nil {
 		return nil, err
 	}
-	// 3. Make sure the product program was built and node is new enough.
-	executionProgram, err := simulationExecutionProgram(intent)
-	if err != nil {
-		return nil, err
-	}
-	if err := service.guardProjectAndNodeAreReady(ctx, executionProgram); err != nil {
+	// 3. Make sure the project was built and node is new enough.
+	if err := service.guardProjectAndNodeAreReady(ctx); err != nil {
 		return nil, err
 	}
 	// 4. Choose the time zone, the run id and the simulated window.
@@ -182,7 +176,7 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 	// 6. Run the harness once, with the secrets the user filled in .env, and hide those values in what it printed.
 	//    Only a cancel by the caller stops here; other problems are judged below.
 	service.emitSimulationProgress(0, 1)
-	harness, err := service.runHarnessWithSecrets(ctx, request, runID, window.Start, faultPlanPath, executionProgram)
+	harness, err := service.runHarnessWithSecrets(ctx, request, runID, window.Start, faultPlanPath)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +185,6 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 	// 7. Judge what the harness did and wrote: layer status, assertions and timeline.
 	run := service.newSimulationRun(request, runID, window, faultPlanPath)
 	run.Target = intent.Target
-	run.TestedFolder, run.TestStatus = executionProgram.TestedFolder, executionProgram.Status
 	assertionInputs := simulationAssertionInputs{spec: spec, intent: intent, window: window, notifyConnector: findNotifyConnector(spec, intent), secretValues: harness.secretValues, explicitWindow: request.ExplicitWindow, plannedFires: expectedPlannedFires(spec.Trigger, window)}
 	service.judgeHarnessRun(run, harnessResult, runError, assertionInputs)
 	// The simulated project is the TypeScript one: the result of an export says that the export was not tested. It is
@@ -202,23 +195,6 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 		return nil, err
 	}
 	return run, nil
-}
-
-// simulationExecutionProgram returns the program whose product a simulation runs: the framework's own program
-// when it is tested, or today's TypeScript test product for frameworks not yet built directly.
-func simulationExecutionProgram(intent *intakemodels.IntentContract) (shared.ProductProgram, error) {
-	program, err := shared.ProductProgramFor(intent.Target)
-	if err != nil {
-		return shared.ProductProgram{}, err
-	}
-	if program.Status != shared.TestStatusConverted {
-		return program, nil
-	}
-	executionProgram, _ := shared.ProductProgramFor(nil)
-	executionProgram.Framework = program.Framework
-	executionProgram.Status = shared.TestStatusConverted
-	executionProgram.TestedFolder = "src"
-	return executionProgram, nil
 }
 
 // emitSimulationProgress reports how much of the one harness run is done.
@@ -251,9 +227,9 @@ func (service *simulationService) loadSpecAndIntent() (*designmodels.WorkflowSpe
 	return spec, intent, nil
 }
 
-// guardProjectAndNodeAreReady makes sure the product program was built and node is new enough.
-func (service *simulationService) guardProjectAndNodeAreReady(ctx context.Context, program shared.ProductProgram) error {
-	if err := service.guardProjectIsBuilt(program); err != nil {
+// guardProjectAndNodeAreReady makes sure the project was built and node is new enough.
+func (service *simulationService) guardProjectAndNodeAreReady(ctx context.Context) error {
+	if err := service.guardProjectIsBuilt(); err != nil {
 		return err
 	}
 	return service.checkNodeIsReady(ctx)
@@ -416,12 +392,11 @@ func simulationTriggerScheduleText(trigger designmodels.SpecTrigger) string {
 	return strings.TrimSpace(trigger.Every)
 }
 
-// harnessRunRequest builds the one node run of §4.5 through the product program: `node src/main.ts --simulate …`
-// or `<environment>/python main.py --simulate …` for a python-family product, no shell involved.
+// harnessRunRequest builds the one node run of §4.5: `node src/main.ts --simulate …`, no shell involved.
 // Its environment is Forge's own plus the filled .env values (feature 006); nil also means Forge's own.
-func (service *simulationService) harnessRunRequest(ctx context.Context, request requests.SimulateRequest, runID string, start time.Time, faultPlanPath string, environment []string, program shared.ProductProgram) types.NodeRunRequest {
-	modeArguments := []string{
-		"--simulate",
+func (service *simulationService) harnessRunRequest(request requests.SimulateRequest, runID string, start time.Time, faultPlanPath string, environment []string) types.NodeRunRequest {
+	arguments := []string{
+		verifymodels.CompiledEntryFile, "--simulate",
 		"--window", request.Window,
 		"--start", start.Format(time.RFC3339),
 		"--run-id", runID,
@@ -430,36 +405,13 @@ func (service *simulationService) harnessRunRequest(ctx context.Context, request
 	}
 	if faultPlanPath != "" {
 		absolutePlanPath := filepath.Join(filepath.Clean(service.settings.StateDirectory), filepath.FromSlash(faultPlanPath))
-		modeArguments = append(modeArguments, "--faults", absolutePlanPath)
+		arguments = append(arguments, "--faults", absolutePlanPath)
 	}
 	timeout := service.settings.HarnessTimeout
 	if timeout <= 0 {
 		timeout = DefaultSimulationHarnessTimeout
 	}
-	return types.NodeRunRequest{
-		Program:     service.productExecutable(ctx, program),
-		Directory:   program.DirectoryIn(service.settings.ProjectDirectory),
-		Arguments:   program.SimulateArguments(modeArguments),
-		Timeout:     timeout,
-		Environment: environment,
-	}
-}
-
-// productExecutable returns the python program for a python-family product, or "" for node.
-func (service *simulationService) productExecutable(ctx context.Context, program shared.ProductProgram) string {
-	if program.Runtime != shared.RuntimePython {
-		return ""
-	}
-	if service.settings.PythonProgram != "" {
-		return service.settings.PythonProgram
-	}
-	if service.environmentChecker != nil {
-		environment, err := service.environmentChecker.CheckProductEnvironment(ctx, types.ProductEnvironmentRequest{Framework: program.Framework})
-		if err == nil && environment.Status == types.ProductEnvironmentReady && environment.PythonPath != "" {
-			return environment.PythonPath
-		}
-	}
-	return program.EnvironmentProgramIn(service.settings.ProjectDirectory)
+	return types.NodeRunRequest{Directory: service.settings.ProjectDirectory, Arguments: arguments, Timeout: timeout, Environment: environment}
 }
 
 // simulationHarnessRun is one harness run: what it printed and wrote, and the error of the run itself, which is
@@ -472,13 +424,12 @@ type simulationHarnessRun struct {
 
 // runHarnessWithSecrets runs the harness with the filled .env values and hides them in its stderr. It returns an
 // error only when .env cannot be read or the caller cancelled; every other problem is left for the judge.
-func (service *simulationService) runHarnessWithSecrets(ctx context.Context, request requests.SimulateRequest, runID string, start time.Time, faultPlanPath string, program shared.ProductProgram) (simulationHarnessRun, error) {
+func (service *simulationService) runHarnessWithSecrets(ctx context.Context, request requests.SimulateRequest, runID string, start time.Time, faultPlanPath string) (simulationHarnessRun, error) {
 	secretEnvironment, err := service.loadSecretEnvironment()
 	if err != nil {
 		return simulationHarnessRun{}, err
 	}
-	harnessRequest := service.harnessRunRequest(ctx, request, runID, start, faultPlanPath, secretEnvironment.Variables, program)
-	harnessResult, runError := service.nodeRunner.Run(ctx, harnessRequest)
+	harnessResult, runError := service.nodeRunner.Run(ctx, service.harnessRunRequest(request, runID, start, faultPlanPath, secretEnvironment.Variables))
 	harnessResult.Stderr = []byte(build.HideSecrets(string(harnessResult.Stderr), secretEnvironment.SecretValues))
 	if runError != nil && ctx.Err() != nil {
 		service.logger.Info("simulation cancelled", "run_id", runID)
@@ -693,14 +644,10 @@ func describeSummaryProblem(summary verifymodels.SimulationSummary, exitCode int
 
 // buildSimulationProblemLayer is the layer of a run whose assertions could not run.
 func buildSimulationProblemLayer(run *verifymodels.SimulationRun, status sharedmodels.CheckStatus, note string) verifymodels.LayerResult {
-	notes := []string{simulationSettingsNote(run), note}
-	if run.TestedFolder != "" {
-		notes = append(notes, "tested folder: "+run.TestedFolder+" ("+run.TestStatus+")")
-	}
 	return verifymodels.LayerResult{
 		Status:     status,
 		Simulation: &verifymodels.SimulationResult{RunID: run.RunID, Window: run.Window, Target: run.Target},
-		Notes:      notes,
+		Notes:      []string{simulationSettingsNote(run), note},
 	}
 }
 
@@ -729,19 +676,8 @@ func buildAssertionLayer(run *verifymodels.SimulationRun, outputs *verifymodels.
 			Ledger: buildSimulationMetrics(outputs, inputs.notifyConnector, inputs.window),
 		},
 		Criteria: criteria,
-		Notes:    simulationLayerNotes(run, notes, inputs),
+		Notes:    append(append(notes, simulationMovedWindowNotes(inputs.window)...), untriedFaultsNotes(run.UntriedFaults)...),
 	}
-}
-
-// simulationLayerNotes appends the moved-window, untried-fault and tested-folder notes at the end, so notes[1]
-// still explains the layer status.
-func simulationLayerNotes(run *verifymodels.SimulationRun, notes []string, inputs simulationAssertionInputs) []string {
-	notes = append(notes, simulationMovedWindowNotes(inputs.window)...)
-	notes = append(notes, untriedFaultsNotes(run.UntriedFaults)...)
-	if run.TestedFolder != "" {
-		notes = append(notes, "tested folder: "+run.TestedFolder+" ("+run.TestStatus+")")
-	}
-	return notes
 }
 
 // simulationCriterionNote is the message of a failed or unknown criterion, else what was observed.

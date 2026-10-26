@@ -194,8 +194,3 @@ func TestPhaseServiceIgnoresAFailingSink(t *testing.T) {
 		t.Errorf("expected the inner call, got %v", inner.calls)
 	}
 }
-
-// CurrentState returns the default state for this test phase service.
-func (inner *phaseEventsInnerService) CurrentState() (*sharedmodels.ProjectState, error) {
-	return &sharedmodels.ProjectState{SchemaVersion: sharedmodels.CurrentProjectStateSchemaVersion, Name: "demo", Phase: sharedmodels.PhaseVerify}, nil
-}

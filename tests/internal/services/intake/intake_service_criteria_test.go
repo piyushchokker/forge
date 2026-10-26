@@ -83,7 +83,7 @@ func TestRunIntakeRewritesVagueCriteriaUntilTestable(t *testing.T) {
 	}
 	criteriaTasks := []string{}
 	for _, task := range harness.core.tasks {
-		if task != intakeTestTaskPropose && task != "complexity_facts" {
+		if task != intakeTestTaskPropose {
 			criteriaTasks = append(criteriaTasks, task)
 		}
 	}

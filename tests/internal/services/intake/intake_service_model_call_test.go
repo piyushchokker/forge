@@ -18,15 +18,9 @@ func TestRunIntakeSendsOneModelCallForEveryInterviewerCall(t *testing.T) {
 	_, err := harness.runIntake(intakeTestRequest())
 
 	requireNoError(t, err, "RunIntake")
-	allCalls, _ := testutil.SplitModelCalls(t, harness.sink.Events)
-	modelCalls := []types.ModelCallData{}
-	for _, call := range allCalls {
-		if call.Role == types.ModelRoleInterviewer {
-			modelCalls = append(modelCalls, call)
-		}
-	}
-	if len(allCalls) != len(harness.core.requests) || len(modelCalls) != 2 {
-		t.Fatalf("expected one model_call for each call, got %d events, %d requests, %d interviewer calls", len(allCalls), len(harness.core.requests), len(modelCalls))
+	modelCalls, _ := testutil.SplitModelCalls(t, harness.sink.Events)
+	if len(modelCalls) != len(harness.core.requests) || len(modelCalls) != 2 {
+		t.Fatalf("expected one model_call for each of the 2 calls, got %d calls and %+v", len(harness.core.requests), modelCalls)
 	}
 	failed, worked := modelCalls[0], modelCalls[1]
 	if failed.Role != types.ModelRoleInterviewer || failed.Result != eventadapters.ModelCallResultError || failed.Model == "" {
@@ -51,14 +45,5 @@ func TestRunIntakeSendsTheModelCallOfACancelledCall(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected the cancel to end the interview")
 	}
-	allCalls, _ := testutil.SplitModelCalls(t, harness.sink.Events)
-	interviewerCalls := []types.ModelCallData{}
-	for _, call := range allCalls {
-		if call.Role == types.ModelRoleInterviewer {
-			interviewerCalls = append(interviewerCalls, call)
-		}
-	}
-	if len(interviewerCalls) != 1 || interviewerCalls[0].Provider != eventadapters.ModelProviderCore || interviewerCalls[0].Result != eventadapters.ModelCallResultError {
-		t.Fatalf("expected one failed interviewer model_call, got %+v", interviewerCalls)
-	}
+	testutil.RequireOneModelCall(t, harness.sink.Events, types.ModelRoleInterviewer, eventadapters.ModelProviderCore, eventadapters.ModelCallResultError)
 }

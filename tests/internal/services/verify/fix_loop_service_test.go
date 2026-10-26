@@ -256,7 +256,6 @@ func TestRunFixLoopRepairsAFailingNodeAndRerunsTheFailedLayerThenTheFullRequest(
 		TokenBudget:      200000,
 		OutputSchemaJSON: assets.NodeBodySchemaJSON,
 		WorkingDirectory: fixLoopProjectDirectory,
-		ThinkingLevel:    "low",
 	}
 	expectedBuilderRequest.ToolBudget = fixture.coreAdapter.requests[0].ToolBudget
 	if expectedBuilderRequest.ToolBudget == nil {

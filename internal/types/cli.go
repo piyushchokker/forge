@@ -27,7 +27,6 @@ type SessionServices struct {
 	EventObserver     ObservedEventLogService
 	Model             string
 	ProjectDirectory  string
-	PhaseService      PhaseService     // /difficulty reads and changes state.json difficulty
 	MemoryService     MemoryService    // /memory shows and changes it
 	ReflectOnExit     bool             // leaving and /clear run the end-of-session reflection first
 	CurrentTime       func() time.Time // heartbeat and status line clock; nil uses time.Now
@@ -44,7 +43,6 @@ type SessionDependencies struct {
 	Folder            string
 	Model             string
 	NewTurnContext    func() (context.Context, context.CancelFunc)
-	PhaseService      PhaseService  // nil: /difficulty is unavailable
 	MemoryService     MemoryService // nil: /memory says memory is off
 	ReflectOnExit     bool
 	CurrentTime       func() time.Time // heartbeat and status line clock; nil uses time.Now

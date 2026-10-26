@@ -16,7 +16,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"harness_cli/compile-target/definitions"
 	"harness_cli/internal/adapters/coreadapters"
 	"harness_cli/internal/adapters/eventadapters"
 	"harness_cli/internal/apperrors/designerrors"
@@ -124,7 +123,6 @@ type DesignServiceImpl struct {
 // designRun is what every variant of one design run shares.
 type designRun struct {
 	runIdentifier         string
-	framework             string
 	startedAt             time.Time
 	profile               sharedmodels.AgentProfile
 	systemPrompt          string
@@ -179,13 +177,21 @@ func NewDesignService(dependencies types.DesignServiceDependencies) types.Design
 
 // ProposeVariants proposes, checks and saves 1 to 3 spec variants (forge design, before the pick).
 func (service *DesignServiceImpl) ProposeVariants(ctx context.Context, count int) ([]designmodels.DesignVariant, error) {
-	// 1-2. Check the count and framework, then start the design phase, or resume it.
-	if err := service.guardAndStartDesign(ctx, count); err != nil {
+	// 1. Check the count before anything is touched.
+	if err := guardVariantCount(count); err != nil {
 		return nil, err
 	}
-	// 3-4. Load the intent, research, architect profile and system prompt. From here on, every failure blocks
-	// the design phase.
-	inputs, profile, systemPrompt, err := service.loadVariantInputsAndArchitect()
+	// 2. Check the framework, then start the design phase, or resume it. Its error comes back unchanged.
+	if err := service.startDesignPhase(ctx); err != nil {
+		return nil, err
+	}
+	// 3. Load the intent and the research. From here on, every failure blocks the design phase.
+	inputs, err := service.LoadDesignInputs()
+	if err != nil {
+		return nil, service.blockDesign("", err)
+	}
+	// 4. Load the architect profile and its system prompt.
+	profile, systemPrompt, err := service.loadArchitect()
 	if err != nil {
 		return nil, service.blockDesign("", err)
 	}
@@ -199,11 +205,7 @@ func (service *DesignServiceImpl) ProposeVariants(ctx context.Context, count int
 		return nil, service.blockDesign(runIdentifier, err)
 	}
 	// 6. Let the architect read the intent and research once, in the base session.
-	framework, err := intake.FrameworkOf(inputs.Intent)
-	if err != nil {
-		return nil, service.blockDesign(runIdentifier, err)
-	}
-	run := designRun{runIdentifier: runIdentifier, framework: framework, startedAt: startedAt, profile: profile, systemPrompt: systemPrompt, inputs: inputs}
+	run := designRun{runIdentifier: runIdentifier, startedAt: startedAt, profile: profile, systemPrompt: systemPrompt, inputs: inputs}
 	run.baseSessionIdentifier, err = service.runDesignContext(ctx, run)
 	if err != nil {
 		return nil, service.blockDesign(runIdentifier, err)
@@ -218,27 +220,6 @@ func (service *DesignServiceImpl) ProposeVariants(ctx context.Context, count int
 		return nil, service.blockDesign(runIdentifier, err)
 	}
 	return variants, nil
-}
-
-// guardAndStartDesign checks the variant count, then starts or resumes the design phase.
-func (service *DesignServiceImpl) guardAndStartDesign(ctx context.Context, count int) error {
-	if err := guardVariantCount(count); err != nil {
-		return err
-	}
-	return service.startDesignPhase(ctx)
-}
-
-// loadVariantInputsAndArchitect loads the design inputs, architect profile and system prompt.
-func (service *DesignServiceImpl) loadVariantInputsAndArchitect() (types.DesignInputs, sharedmodels.AgentProfile, string, error) {
-	inputs, err := service.LoadDesignInputs()
-	if err != nil {
-		return types.DesignInputs{}, sharedmodels.AgentProfile{}, "", err
-	}
-	profile, systemPrompt, err := service.loadArchitect()
-	if err != nil {
-		return types.DesignInputs{}, sharedmodels.AgentProfile{}, "", err
-	}
-	return inputs, profile, systemPrompt, nil
 }
 
 // proposeAllVariants proposes, checks and saves the first count variants, in letter order.
@@ -588,8 +569,7 @@ func (service *DesignServiceImpl) runDesignContext(ctx context.Context, run desi
 		return "", err
 	}
 	request := service.buildAgentRequest(run, run.runIdentifier, prompt, "", nil)
-	result, err := shared.RunModelCall(ctx, service.coreAdapter, request, types.ModelRoleDesign,
-		shared.ThinkingTaskPlanDesign, service.eventSink, service.clock, service.phaseService, service.logger)
+	result, err := service.coreAdapter.Run(ctx, request, service.eventSink)
 	if err != nil {
 		return "", err
 	}
@@ -622,8 +602,6 @@ func (service *DesignServiceImpl) buildAgentRequest(run designRun, runIdentifier
 // buildDesignContextPrompt writes the base-run prompt: fixed lines, the lint rules, then every input as data (R25).
 func (service *DesignServiceImpl) buildDesignContextPrompt(run designRun) (string, error) {
 	var prompt strings.Builder
-	prompt.WriteString(shared.ProductLine(run.framework) + "\n")
-	prompt.WriteString(assets.FrameworkPage(run.framework))
 	prompt.WriteString(designContextStage + " · run " + run.runIdentifier + "\n")
 	prompt.WriteString(contextPromptArchitectLine + "\n")
 	prompt.WriteString(contextPromptDataLine + "\n")
@@ -642,13 +620,8 @@ func (service *DesignServiceImpl) buildDesignContextPrompt(run designRun) (strin
 	if run.inputs.Gaps != nil {
 		gapsValue = run.inputs.Gaps
 	}
-	blocks, err := designBlocksForFramework(run.framework)
-	if err != nil {
-		return "", designerrors.NewErrDesignInternal("prompt", err)
-	}
 	blockErrors := errors.Join(
 		writeDataBlock(&prompt, "spec_schema", json.RawMessage(service.specService.SchemaJSON())),
-		writeDataBlock(&prompt, "blocks", blocks),
 		writeDataBlock(&prompt, "intent", run.inputs.Intent),
 		writeDataBlock(&prompt, "claims", run.inputs.Claims),
 		writeDataBlock(&prompt, "reference_workflow", referenceValue),
@@ -662,15 +635,7 @@ func (service *DesignServiceImpl) buildDesignContextPrompt(run designRun) (strin
 			return "", designerrors.NewErrDesignInternal("prompt", err)
 		}
 	}
-	card := service.designTaskCard(run, "plan_design: read the request, research and lint rules for the design")
-	return shared.PrependTaskCard(card, prompt.String()), nil
-}
-
-// designTaskCard builds the task card of one design call from the draft intent.
-func (service *DesignServiceImpl) designTaskCard(run designRun, task string) string {
-	return shared.BuildTaskCardForIntent(task, shared.FrameworkForTaskCard(run.inputs.Intent, ""), run.inputs.Intent,
-		"advice, other frameworks and features the user did not ask for", "a value the request leaves open",
-		"JSON with the workflow spec proposal")
+	return prompt.String(), nil
 }
 
 // extendVariants proposes the letters a one-variant run is missing, keeping the saved variant.
@@ -681,17 +646,12 @@ func (service *DesignServiceImpl) extendVariants(ctx context.Context, existing [
 	if err != nil {
 		return nil, err
 	}
-	framework, err := intake.FrameworkOf(inputs.Intent)
-	if err != nil {
-		return nil, err
-	}
 	profile, systemPrompt, err := service.loadArchitect()
 	if err != nil {
 		return nil, err
 	}
 	run := designRun{
 		runIdentifier: runIdentifier,
-		framework:     framework,
 		startedAt:     service.clock().UTC(),
 		profile:       profile,
 		systemPrompt:  systemPrompt,
@@ -761,10 +721,6 @@ func (service *DesignServiceImpl) reproposeChangedSingle(ctx context.Context, ou
 	if err != nil {
 		return nil, err
 	}
-	framework, err := intake.FrameworkOf(inputs.Intent)
-	if err != nil {
-		return nil, err
-	}
 	profile, systemPrompt, err := service.loadArchitect()
 	if err != nil {
 		return nil, err
@@ -781,7 +737,6 @@ func (service *DesignServiceImpl) reproposeChangedSingle(ctx context.Context, ou
 	}
 	run := designRun{
 		runIdentifier: runIdentifier,
-		framework:     framework,
 		startedAt:     service.clock().UTC(),
 		profile:       profile,
 		systemPrompt:  systemPrompt,
@@ -813,15 +768,6 @@ func (service *DesignServiceImpl) restoreVariant(variant designmodels.DesignVari
 		service.variantRepository.SaveVariantScore(letter, &variant.Score),
 		service.variantRepository.SaveVariantRecord(&variant.Record),
 	)
-}
-
-// designBlocksForFramework returns only the block.json descriptions ready for the chosen framework.
-func designBlocksForFramework(framework string) ([]definitions.BlockDefinition, error) {
-	catalogue, err := definitions.DefaultBlockCatalogue()
-	if err != nil {
-		return nil, err
-	}
-	return catalogue.BlocksForFramework(framework), nil
 }
 
 // formatLintRuleList writes one "- <rule id> <rule title>" line per rule, sorted by id.
@@ -913,15 +859,13 @@ func (service *DesignServiceImpl) repairLintErrors(ctx context.Context, run desi
 	if linted.lint.Passed || len(lintProblems) == 0 {
 		return linted, nil
 	}
-	repairPrompt, err := buildLintRepairPrompt(letter, lintProblems, run.framework)
+	repairPrompt, err := buildLintRepairPrompt(letter, lintProblems)
 	if err != nil {
 		return lintedProposal{}, err
 	}
-	lintRepairCard := service.designTaskCard(run, "plan_design: repair the lint errors of variant "+letter)
-	request := service.buildAgentRequest(run, run.runIdentifier+"-"+letter+"-lint-repair", shared.PrependTaskCard(lintRepairCard, repairPrompt), linted.accepted.sessionIdentifier, assets.VariantProposalSchemaJSON)
+	request := service.buildAgentRequest(run, run.runIdentifier+"-"+letter+"-lint-repair", repairPrompt, linted.accepted.sessionIdentifier, assets.VariantProposalSchemaJSON)
 	eventadapters.EmitRepair(service.eventSink, request.RunID, repairCause(letter, lintProblems), linted.accepted.attempts)
-	result, err := shared.RunModelCall(ctx, service.coreAdapter, request, types.ModelRoleDesignRepair,
-		shared.ThinkingTaskPlanDesign, service.eventSink, service.clock, service.phaseService, service.logger)
+	result, err := service.coreAdapter.Run(ctx, request, service.eventSink)
 	if err != nil {
 		return lintedProposal{}, err
 	}
@@ -956,10 +900,8 @@ func lintErrorProblems(lint designmodels.VariantLint) []string {
 }
 
 // buildLintRepairPrompt writes the prompt that asks for a proposal without the lint errors; the errors are quoted as data.
-func buildLintRepairPrompt(letter string, problems []string, framework string) (string, error) {
+func buildLintRepairPrompt(letter string, problems []string) (string, error) {
 	var prompt strings.Builder
-	prompt.WriteString(shared.ProductLine(framework) + "\n")
-	prompt.WriteString(assets.FrameworkPage(framework))
 	prompt.WriteString("variant: " + letter + " · repair lint\n")
 	prompt.WriteString(fmt.Sprintf(lintRepairPromptLine, letter) + "\n")
 	if err := writeDataBlock(&prompt, "problems", problems); err != nil {
@@ -997,9 +939,7 @@ func (service *DesignServiceImpl) forkBaseSession(ctx context.Context, run desig
 func (service *DesignServiceImpl) proposeVariant(ctx context.Context, run designRun, letter string, forkSessionIdentifier string) (acceptedProposal, error) {
 	style := variantStyleForLetter(letter)
 	approvalLine := approvalPromptLine(run.inputs.Intent)
-	card := service.designTaskCard(run, "plan_design: write variant "+letter+" of the workflow spec in style "+style)
-	variantPrompt := shared.PrependTaskCard(card, buildVariantPrompt(letter, style, approvalLine, run.framework))
-	request := service.buildAgentRequest(run, run.runIdentifier+"-"+letter, variantPrompt, forkSessionIdentifier, assets.VariantProposalSchemaJSON)
+	request := service.buildAgentRequest(run, run.runIdentifier+"-"+letter, buildVariantPrompt(letter, style, approvalLine), forkSessionIdentifier, assets.VariantProposalSchemaJSON)
 	totalCostUSD := 0.0
 	unknownCostTokens := 0
 	costQuality := sharedmodels.CostQuality{}
@@ -1008,8 +948,7 @@ func (service *DesignServiceImpl) proposeVariant(ctx context.Context, run design
 		if attempt > 1 {
 			eventadapters.EmitRepair(service.eventSink, request.RunID, repairCause(letter, problems), attempt-1)
 		}
-		result, err := shared.RunModelCall(ctx, service.coreAdapter, request, types.ModelRoleDesign,
-			shared.ThinkingTaskPlanDesign, service.eventSink, service.clock, service.phaseService, service.logger)
+		result, err := service.coreAdapter.Run(ctx, request, service.eventSink)
 		if err != nil {
 			return acceptedProposal{}, err
 		}
@@ -1025,12 +964,11 @@ func (service *DesignServiceImpl) proposeVariant(ctx context.Context, run design
 				costUSD: totalCostUSD, unknownCostTokens: unknownCostTokens, costQuality: costQuality, schemaNote: schemaNote}, nil
 		}
 		service.logger.Warn("design proposal rejected", "run_id", run.runIdentifier, "letter", letter, "attempt", attempt, "problems", len(problems))
-		repairPrompt, err := buildRepairPrompt(letter, problems, run.framework)
+		repairPrompt, err := buildRepairPrompt(letter, problems)
 		if err != nil {
 			return acceptedProposal{}, err
 		}
-		repairCard := service.designTaskCard(run, "plan_design: repair variant "+letter+" and fix only the listed problems")
-		request = service.buildAgentRequest(run, run.runIdentifier+"-"+letter+"-repair", shared.PrependTaskCard(repairCard, repairPrompt), attemptSession, assets.VariantProposalSchemaJSON)
+		request = service.buildAgentRequest(run, run.runIdentifier+"-"+letter+"-repair", repairPrompt, attemptSession, assets.VariantProposalSchemaJSON)
 	}
 	return acceptedProposal{}, designerrors.NewErrVariantProposalInvalid(letter, style, problems)
 }
@@ -1084,20 +1022,16 @@ func approvalPromptLine(intent *intakemodels.IntentContract) string {
 }
 
 // buildVariantPrompt writes the prompt that asks for one variant (spec §4.6, S05).
-func buildVariantPrompt(letter string, style string, approvalLine string, framework string) string {
-	return shared.ProductLine(framework) + "\n" +
-		assets.FrameworkPage(framework) +
-		"variant: " + letter + " · style: " + style + "\n" +
+func buildVariantPrompt(letter string, style string, approvalLine string) string {
+	return "variant: " + letter + " · style: " + style + "\n" +
 		variantStyleLine(style) + "\n" +
 		approvalLine + "\n" +
 		fmt.Sprintf(variantPromptReturnLine, letter, style) + "\n"
 }
 
 // buildRepairPrompt writes the prompt that asks for a corrected proposal; the problems are quoted as data.
-func buildRepairPrompt(letter string, problems []string, framework string) (string, error) {
+func buildRepairPrompt(letter string, problems []string) (string, error) {
 	var prompt strings.Builder
-	prompt.WriteString(shared.ProductLine(framework) + "\n")
-	prompt.WriteString(assets.FrameworkPage(framework))
 	prompt.WriteString("variant: " + letter + " · repair\n")
 	prompt.WriteString(fmt.Sprintf(repairPromptRejectedLine, letter) + "\n")
 	if err := writeDataBlock(&prompt, "problems", problems); err != nil {

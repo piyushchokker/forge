@@ -55,9 +55,6 @@ function keyPartValue(nodeId: string, part: KeyPart, context: NodeContext): unkn
   if ("run_id" in part) {
     return context.runId;
   }
-  if ("literal" in part) {
-    return part.literal;
-  }
   return readBinding(nodeId, part, context.outputs);
 }
 
@@ -201,9 +198,7 @@ export async function runWaitNode(definition: NodeDefinition, context: NodeConte
 export async function runHumanNode(definition: NodeDefinition, context: NodeContext, inputs: Record<string, unknown>): Promise<unknown> {
   // 1. Work out what the person is asked to approve.
   const asked = buildAskedPayload(definition, inputs, context);
-  const summary = definition.human?.message !== undefined && definition.human.message.trim() !== ""
-    ? definition.human.message
-    : approvalSummaryOf(definition, asked.notKnownYet);
+  const summary = approvalSummaryOf(definition, asked.notKnownYet);
   if (context.decideApproval !== undefined) {
     requireApproved(definition, await context.decideApproval({ nodeId: definition.id, summary }));
     return inputs;

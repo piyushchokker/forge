@@ -6,32 +6,23 @@ import (
 	"io/fs"
 
 	compiletarget "harness_cli/compile-target"
-	"harness_cli/compile-target/blocks"
 	"harness_cli/compile-target/definitions"
 	"harness_cli/internal/assets"
 	"harness_cli/internal/models/buildmodels"
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
-	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
 
 // typeScriptCompileTarget turns a workflow spec into a TypeScript project that Node runs with type stripping.
 type typeScriptCompileTarget struct {
-	framework    string
 	renderer     *compiletarget.TemplateRenderer
 	runtimeFiles []types.RenderedFile
 	hashSpec     func(*designmodels.WorkflowSpec) (string, error)
 }
 
-// NewTarget builds the TypeScript target.
+// NewTarget parses every template and reads the runtime once, so a broken template fails at startup.
 func NewTarget(templateFiles fs.FS, runtimeFiles fs.FS, hashSpec func(*designmodels.WorkflowSpec) (string, error)) (types.CompileTarget, error) {
-	return NewTargetForFramework(buildmodels.CompileTargetTypeScript, templateFiles, runtimeFiles, hashSpec)
-}
-
-// NewTargetForFramework builds the Node runtime project for typescript or agent-sdk. Both frameworks share the Node
-// engine; only the framework's block support list and target label differ.
-func NewTargetForFramework(framework string, templateFiles fs.FS, runtimeFiles fs.FS, hashSpec func(*designmodels.WorkflowSpec) (string, error)) (types.CompileTarget, error) {
 	renderer, err := compiletarget.NewTemplateRenderer(templateFiles)
 	if err != nil {
 		return nil, err
@@ -40,32 +31,23 @@ func NewTargetForFramework(framework string, templateFiles fs.FS, runtimeFiles f
 	if err != nil {
 		return nil, err
 	}
-	return &typeScriptCompileTarget{framework: framework, renderer: renderer, runtimeFiles: copiedRuntimeFiles, hashSpec: hashSpec}, nil
+	return &typeScriptCompileTarget{renderer: renderer, runtimeFiles: copiedRuntimeFiles, hashSpec: hashSpec}, nil
 }
 
 // Name returns "typescript".
 func (target *typeScriptCompileTarget) Name() string {
-	if target.framework == "" {
-		return buildmodels.CompileTargetTypeScript
-	}
-	return target.framework
+	return buildmodels.CompileTargetTypeScript
 }
 
 // CheckSpec lists every part of the spec this target cannot build, in a fixed order.
 func (target *typeScriptCompileTarget) CheckSpec(spec *designmodels.WorkflowSpec, intent *intakemodels.IntentContract) []designmodels.SpecValidationProblem {
-	return definitions.ProblemsOf(target.findUnsupported(spec, intent))
-}
-
-// findUnsupported adds the block checks for this framework to the regular spec checks.
-func (target *typeScriptCompileTarget) findUnsupported(spec *designmodels.WorkflowSpec, intent *intakemodels.IntentContract) []types.UnsupportedSpecPart {
-	parts := definitions.FindUnsupportedParts(spec, intent)
-	return append(parts, definitions.BlockProblems(spec, target.Name())...)
+	return definitions.ProblemsOf(definitions.FindUnsupportedParts(spec, intent))
 }
 
 // Compile writes the TypeScript project of a spec into out and says what it wrote.
 func (target *typeScriptCompileTarget) Compile(spec *designmodels.WorkflowSpec, intent *intakemodels.IntentContract, out types.FileStore) (buildmodels.CompileResult, error) {
 	// 1. Refuse what CheckSpec reports, before any write.
-	if err := definitions.FirstRefusal(target.findUnsupported(spec, intent)); err != nil {
+	if err := definitions.FirstRefusal(definitions.FindUnsupportedParts(spec, intent)); err != nil {
 		return buildmodels.CompileResult{}, err
 	}
 	// 2. Hash the spec: the hash goes into package.json, workflow.ts and the result.
@@ -83,9 +65,8 @@ func (target *typeScriptCompileTarget) Compile(spec *designmodels.WorkflowSpec, 
 	if err != nil {
 		return buildmodels.CompileResult{}, err
 	}
-	projectData.TargetJSON = shared.JSONText(target.Name())
 	// 5. Render every output in memory: project templates, each node's templates (spec order), the runtime.
-	renderedFiles, err := target.renderEveryFile(spec, intent, projectData, nodeDataByID)
+	renderedFiles, err := target.renderEveryFile(spec, projectData, nodeDataByID)
 	if err != nil {
 		return buildmodels.CompileResult{}, err
 	}
@@ -103,24 +84,16 @@ func (target *typeScriptCompileTarget) Compile(spec *designmodels.WorkflowSpec, 
 		return buildmodels.CompileResult{}, err
 	}
 	// 9. Say what was written.
-	return compiletarget.BuildCompileResult(target.Name(), spec, specHash, renderedFiles, keptPaths, out.RootDirectory()), nil
+	return compiletarget.BuildCompileResult(buildmodels.CompileTargetTypeScript, spec, specHash, renderedFiles, keptPaths, out.RootDirectory()), nil
 }
 
 // renderEveryFile renders the project templates, each node's templates in spec order, then the runtime copies.
-func (target *typeScriptCompileTarget) renderEveryFile(spec *designmodels.WorkflowSpec, intent *intakemodels.IntentContract, projectData types.ProjectTemplateData, nodeDataByID map[string]types.NodeTemplateData) ([]types.RenderedFile, error) {
+func (target *typeScriptCompileTarget) renderEveryFile(spec *designmodels.WorkflowSpec, projectData types.ProjectTemplateData, nodeDataByID map[string]types.NodeTemplateData) ([]types.RenderedFile, error) {
 	renderedFiles, err := target.renderer.RenderProject(projectData)
 	if err != nil {
 		return nil, err
 	}
 	for _, node := range spec.Nodes {
-		if node.Block != "" {
-			blockFiles, err := renderNodeBlockFiles(spec, intent, node, target.Name())
-			if err != nil {
-				return nil, err
-			}
-			renderedFiles = append(renderedFiles, blockFiles...)
-			continue
-		}
 		nodeFiles, err := target.renderer.RenderNode(node.Kind, nodeDataByID[node.ID])
 		if err != nil {
 			return nil, err
@@ -128,22 +101,4 @@ func (target *typeScriptCompileTarget) renderEveryFile(spec *designmodels.Workfl
 		renderedFiles = append(renderedFiles, nodeFiles...)
 	}
 	return append(renderedFiles, target.runtimeFiles...), nil
-}
-
-// renderNodeBlockFiles asks the node block writer for one node's files and turns them into rendered files.
-func renderNodeBlockFiles(spec *designmodels.WorkflowSpec, intent *intakemodels.IntentContract, node designmodels.SpecNode, framework string) ([]types.RenderedFile, error) {
-	writer, err := blocks.NewWriter(blocks.RuntimeForFramework(framework))
-	if err != nil {
-		return nil, err
-	}
-	output := blocks.NewProductOutput(writer.Runtime())
-	step := blocks.BlockStep{Spec: spec, Node: node, Intent: intent, Framework: framework}
-	if err := writer.Write(step, output); err != nil {
-		return nil, err
-	}
-	renderedFiles := []types.RenderedFile{}
-	for _, filePath := range output.FilePaths() {
-		renderedFiles = append(renderedFiles, types.RenderedFile{Path: filePath, Content: output.Files[filePath], Source: "block:" + node.Block})
-	}
-	return renderedFiles, nil
 }

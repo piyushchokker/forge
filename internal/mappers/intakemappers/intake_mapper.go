@@ -51,8 +51,3 @@ func ToIntentSignedDTO(intent *intakemodels.IntentContract) intakedtos.IntentSig
 		Gate:        string(sharedmodels.GateIntentSigned),
 	}
 }
-
-// ToDifficultySummaryDTO maps the service's difficulty summary to the command DTO.
-func ToDifficultySummaryDTO(summary string) intakedtos.DifficultySummaryDTO {
-	return intakedtos.DifficultySummaryDTO{Summary: summary}
-}

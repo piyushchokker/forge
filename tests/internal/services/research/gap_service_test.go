@@ -208,25 +208,18 @@ func TestAnalyzeGapsSendsOnlyVerifiedClaimsAsDataWithNoTools(t *testing.T) {
 		t.Errorf("expected the researcher profile requested once, got %v", harness.profiles.requestedNames)
 	}
 
-	if !strings.HasPrefix(request.Prompt, "TASK: plan_design:") || !strings.Contains(request.Prompt, "FRAMEWORK: ") || !strings.Contains(request.Prompt, "THE USER ASKED FOR:") {
-		t.Fatalf("expected the task card first, got:\n%s", request.Prompt[:min(len(request.Prompt), 400)])
+	lines := strings.Split(strings.TrimSuffix(request.Prompt, "\n"), "\n")
+	if len(lines) != 11 {
+		t.Fatalf("expected 11 prompt lines, got %d:\n%s", len(lines), request.Prompt)
 	}
-	_, afterCard, hasCard := strings.Cut(request.Prompt, "\n\n")
-	if !hasCard {
-		t.Fatalf("expected a blank line after the task card")
+	if !reflect.DeepEqual(lines[:4], gapTestPromptHeader()) {
+		t.Errorf("unexpected prompt header:\n%s", strings.Join(lines[:4], "\n"))
 	}
-	lines := strings.Split(strings.TrimSuffix(afterCard, "\n"), "\n")
-	if len(lines) != 12 {
-		t.Fatalf("expected 12 prompt lines, got %d:\n%s", len(lines), afterCard)
-	}
-	if !reflect.DeepEqual(lines[:5], gapTestPromptHeader()) {
-		t.Errorf("unexpected prompt header:\n%s", strings.Join(lines[:5], "\n"))
-	}
-	if lines[5] != "<user_request>" || lines[7] != "</user_request>" || lines[8] != "<verified_claims>" || lines[10] != "</verified_claims>" || lines[11] != gapTestPromptLastLine {
+	if lines[4] != "<user_request>" || lines[6] != "</user_request>" || lines[7] != "<verified_claims>" || lines[9] != "</verified_claims>" || lines[10] != gapTestPromptLastLine {
 		t.Errorf("unexpected block lines:\n%s", request.Prompt)
 	}
 	var userRequest map[string]json.RawMessage
-	requireNoError(t, json.Unmarshal([]byte(lines[6]), &userRequest), "decoding the user request block")
+	requireNoError(t, json.Unmarshal([]byte(lines[5]), &userRequest), "decoding the user request block")
 	userRequestKeys := []string{}
 	for _, key := range []string{"goal", "trigger", "inputs", "outputs", "constraints", "success_criteria"} {
 		if _, found := userRequest[key]; found {
@@ -234,15 +227,15 @@ func TestAnalyzeGapsSendsOnlyVerifiedClaimsAsDataWithNoTools(t *testing.T) {
 		}
 	}
 	if len(userRequest) != 6 || len(userRequestKeys) != 6 || string(userRequest["goal"]) != `"`+gapTestGoal+`"` {
-		t.Errorf("expected exactly goal, trigger, inputs, outputs, constraints, success_criteria, got %s", lines[6])
+		t.Errorf("expected exactly goal, trigger, inputs, outputs, constraints, success_criteria, got %s", lines[5])
 	}
 	expectedClaims, err := json.Marshal([]gapTestPromptClaim{
 		{ID: "C2", Facet: researchmodels.ClaimFacetLegal, Fact: "Claim text for C2", Level: researchmodels.ClaimLevelShould, AppliesTo: []string{"draft"}},
 		{ID: "C10", Facet: researchmodels.ClaimFacetPlatform, Fact: "Claim text for C10", Level: researchmodels.ClaimLevelMust, AppliesTo: []string{"draft"}},
 	})
 	requireNoError(t, err, "encoding the expected claims")
-	if lines[9] != string(expectedClaims) {
-		t.Errorf("expected the verified claims block\n%s\ngot\n%s", expectedClaims, lines[9])
+	if lines[8] != string(expectedClaims) {
+		t.Errorf("expected the verified claims block\n%s\ngot\n%s", expectedClaims, lines[8])
 	}
 	if strings.Contains(request.Prompt, "UNVERIFIEDMARKER") || strings.Contains(request.Prompt, "STALEMARKER") {
 		t.Errorf("expected no unverified or stale claim text in the prompt")

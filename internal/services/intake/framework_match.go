@@ -160,12 +160,10 @@ func FrameworkTestNotes(intent *intakemodels.IntentContract) []string {
 	return []string{framework + ": " + FrameworkTestStatus(framework)}
 }
 
-// FrameworkTestStatus says whether verify and simulate really tested the product of a framework. ProductProgramFor
-// knows which frameworks are built directly (TypeScript and Python in slice 17); the rest keep today's TypeScript
-// test product until slices 18 to 22 build them directly.
+// FrameworkTestStatus says whether verify and simulate really tested the product of a framework: only TypeScript
+// until slices 17 to 22 build the others directly.
 func FrameworkTestStatus(framework string) string {
-	program, err := shared.ProductProgramFor(&sharedmodels.ProductTarget{Framework: framework})
-	if err == nil && program.Status == shared.TestStatusTested {
+	if framework == intakemodels.FrameworkTypeScript {
 		return FrameworkTested
 	}
 	return FrameworkConvertedNotTested

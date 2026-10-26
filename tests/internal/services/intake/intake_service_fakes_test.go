@@ -210,23 +210,10 @@ func (core *intakeFakeCore) callsFor(task string) []types.AgentRunRequest {
 	return found
 }
 
-// intakeTaskOfPrompt reads the task name from the "Task: <task>." line, or from the card's "TASK: <task>: ..." line.
+// intakeTaskOfPrompt reads the task name from the first prompt line "Task: <task>.".
 func intakeTaskOfPrompt(prompt string) string {
-	for _, line := range strings.Split(prompt, "\n") {
-		if strings.HasPrefix(line, "Task: ") {
-			return strings.TrimSuffix(strings.TrimPrefix(line, "Task: "), ".")
-		}
-	}
-	for _, line := range strings.Split(prompt, "\n") {
-		if strings.HasPrefix(line, "TASK: ") {
-			rest := strings.TrimPrefix(line, "TASK: ")
-			if name, _, found := strings.Cut(rest, ":"); found {
-				return strings.TrimSpace(name)
-			}
-			return strings.TrimSpace(rest)
-		}
-	}
-	return ""
+	firstLine := strings.SplitN(prompt, "\n", 2)[0]
+	return strings.TrimSuffix(strings.TrimPrefix(firstLine, "Task: "), ".")
 }
 
 // intakeDefaultReply is an empty proposal, one good criterion, or an error for a rewrite.
@@ -236,8 +223,6 @@ func intakeDefaultReply(task string) (types.AgentRunResult, error) {
 		return intakeStructuredResult(`{"prefills":[],"questions":[]}`), nil
 	case intakeTestTaskDraft:
 		return intakeStructuredResult(intakeCriteriaJSON(intakeTestCriterion{"SC1", intakeTestGoodCriterion, "deterministic", ""})), nil
-	case "complexity_facts":
-		return intakeStructuredResult(complexityUnknownFormJSON()), nil
 	}
 	return types.AgentRunResult{}, errIntakeTestNoScriptedReply
 }
@@ -714,9 +699,4 @@ func intakeFindAssumption(t *testing.T, intent *intakemodels.IntentContract, slo
 	}
 	t.Fatalf("no assumption for slot %q in %+v", slot, intent.Assumptions)
 	return intakemodels.Assumption{}
-}
-
-// complexityUnknownFormJSON is a valid facts form where every fact is unknown.
-func complexityUnknownFormJSON() string {
-	return `{"steps":{"value":"unknown","quote":""},"outside_services":{"value":"unknown","quote":""},"decisions":{"value":"unknown","quote":""},"ai_work":{"value":"unknown","quote":""},"own_logic":{"value":"unknown","quote":""},"risk":{"value":"unknown","quote":""}}`
 }

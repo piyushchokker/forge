@@ -79,7 +79,6 @@ func runInteractiveSession(ctx context.Context, command *cobra.Command, services
 		Folder:            displayFolder(services.ProjectDirectory),
 		Model:             model,
 		NewTurnContext:    newTurnContextFrom(ctx),
-		PhaseService:      services.PhaseService,
 		MemoryService:     services.MemoryService,
 		ReflectOnExit:     services.ReflectOnExit,
 		CurrentTime:       services.CurrentTime,

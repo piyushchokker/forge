@@ -51,8 +51,6 @@ type SimulationDependencies struct {
 	FrameworkChangeService FrameworkChangeService // required: nil makes every check an error
 	EventSink              EventSink              // S07 EventLogService; progress events (feature 012)
 	EventRunID             func() string          // run id of progress events; nil skips them
-	// ProductEnvironmentChecker says which Python runs a python-family product; nil uses its environment path.
-	ProductEnvironmentChecker ProductEnvironmentChecker
 }
 
 // LedgerRule is one recognised clause of a ledger assertion.
@@ -85,6 +83,4 @@ type SimulationSettings struct {
 	HarnessTimeout   time.Duration // ≤ 0 → DefaultSimulationHarnessTimeout
 	RandomSource     io.Reader     // crypto/rand.Reader in wiring; a fixed reader in tests
 	NodeCommand      string        // FORGE_NODE_COMMAND, used only in node error messages; blank → "node"
-	// PythonProgram overrides the Python product's program; "" uses the product's environment.
-	PythonProgram string
 }
