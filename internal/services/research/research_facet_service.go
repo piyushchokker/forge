@@ -21,6 +21,7 @@ import (
 	"harness_cli/internal/models/researchmodels"
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/repositories/researchrepositories"
+	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/types"
 )
@@ -454,7 +455,15 @@ func (service *researchFacetService) planFacetRuns(progress *researchmodels.Face
 		}
 		priorState := service.restoredToolBudgetState(*record)
 		markFacetRunning(record, runID, now)
-		prompt := buildFacetPrompt(record.Facet, intentDataBlock, today)
+		framework, frameworkErr := intake.FrameworkOf(intent)
+		if frameworkErr != nil {
+			return nil, frameworkErr
+		}
+		card := shared.BuildTaskCardForIntent("research_question: answer one research question about "+record.Facet,
+			shared.FrameworkForTaskCard(intent, framework), intent,
+			"other facets, new requirements and writing files", "a page that supports no claim (return no claim)",
+			"JSON claims that match the schema")
+		prompt := buildFacetPrompt(record.Facet, intentDataBlock, today, framework, card)
 		request := service.buildFacetRequest(runID, prompt, researcher, record.Facet, deepResearch, sharedWeb, priorState)
 		budget, _ := request.ToolBudget.(*shared.ToolBudget)
 		runs = append(runs, &FacetRun{service: service, Facet: record.Facet, recordIndex: index, request: request, retrievedDate: today, finished: finished, budget: budget})
@@ -509,8 +518,9 @@ func buildIntentDataBlock(intent *intakemodels.IntentContract) (string, error) {
 }
 
 // buildFacetPrompt writes the task prompt of one facet (spec S30 §4.6), one instruction per line.
-func buildFacetPrompt(facet string, intentDataBlock string, today string) string {
+func buildFacetPrompt(facet string, intentDataBlock string, today string, framework string, card string) string {
 	lines := []string{
+		shared.ProductLine(framework),
 		"Research facet: " + facet + ". Objective: " + facetObjective(facet),
 		facetPromptBoundaryLine,
 		facetPromptDataWarningLine,
@@ -521,7 +531,7 @@ func buildFacetPrompt(facet string, intentDataBlock string, today string) string
 		fmt.Sprintf("Return at most %d claims. Today is %s.", maxClaimsPerFacet, today),
 		facetPromptAnswerLine,
 	}
-	return strings.Join(lines, "\n") + "\n"
+	return shared.PrependTaskCard(card, strings.Join(lines, "\n")+"\n")
 }
 
 // facetObjective returns what one facet researches.
@@ -722,8 +732,10 @@ func (run *FacetRun) run(workerContext context.Context) error {
 	facetContext, cancelFacet := context.WithTimeout(workerContext, callTimeout)
 	defer cancelFacet()
 
-	agentResult, runError := run.service.coreAdapter.Run(facetContext, run.request,
-		facetEventSink{eventSink: run.service.eventSink, result: &run.Result, finished: run.finished})
+	agentResult, runError := shared.RunModelCall(facetContext, run.service.coreAdapter, run.request,
+		types.ModelRoleResearchFacet, shared.ThinkingTaskResearchQuestion,
+		facetEventSink{eventSink: run.service.eventSink, result: &run.Result, finished: run.finished},
+		run.service.currentTime, run.service.phaseService, run.service.logger)
 	run.Result.agentResult = agentResult
 	if run.budget != nil {
 		run.Result.budgetState = run.budget.Snapshot()
