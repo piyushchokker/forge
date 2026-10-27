@@ -77,12 +77,10 @@ func toSuccessCriterionDTOs(criteria []intakemodels.SuccessCriterion) []intakedt
 	criterionDTOs := []intakedtos.SuccessCriterionDTO{}
 	for _, criterion := range criteria {
 		criterionDTOs = append(criterionDTOs, intakedtos.SuccessCriterionDTO{
-			ID:       IntentPrintableText(criterion.ID),
-			Text:     IntentPrintableText(criterion.Text),
-			Check:    IntentPrintableText(criterion.Check),
-			Rubric:   IntentPrintableText(criterion.Rubric),
-			Origin:   IntentPrintableText(criterion.Origin),
-			Evidence: IntentPrintableText(criterion.Evidence),
+			ID:     IntentPrintableText(criterion.ID),
+			Text:   IntentPrintableText(criterion.Text),
+			Check:  IntentPrintableText(criterion.Check),
+			Rubric: IntentPrintableText(criterion.Rubric),
 		})
 	}
 	return criterionDTOs

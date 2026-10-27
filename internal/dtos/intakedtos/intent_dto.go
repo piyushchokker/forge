@@ -24,12 +24,10 @@ type IntentDTO struct {
 
 // SuccessCriterionDTO is one success criterion as the user sees it.
 type SuccessCriterionDTO struct {
-	ID       string `json:"id"`
-	Text     string `json:"text"`
-	Check    string `json:"check"`
-	Rubric   string `json:"rubric"`
-	Origin   string `json:"origin,omitempty"`
-	Evidence string `json:"evidence,omitempty"`
+	ID     string `json:"id"`
+	Text   string `json:"text"`
+	Check  string `json:"check"`
+	Rubric string `json:"rubric"`
 }
 
 // ValidationProblemDTO is one broken rule as `forge intent validate` prints it.

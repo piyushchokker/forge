@@ -131,19 +131,12 @@ func nameListText(names []string) string {
 	return strings.Join(names, ", ")
 }
 
-// successCriterionText is "<id> <check> <text>", with the rubric and origin when present.
+// successCriterionText is "<id> <check> <text>", with the rubric in parentheses for a judge check.
 func successCriterionText(criterionDTO intakedtos.SuccessCriterionDTO) string {
-	text := fmt.Sprintf("%s %s %s", criterionDTO.ID, criterionDTO.Check, criterionDTO.Text)
-	if criterionDTO.Rubric != "" {
-		text = fmt.Sprintf("%s %s (%s) %s", criterionDTO.ID, criterionDTO.Check, criterionDTO.Rubric, criterionDTO.Text)
+	if criterionDTO.Rubric == "" {
+		return fmt.Sprintf("%s %s %s", criterionDTO.ID, criterionDTO.Check, criterionDTO.Text)
 	}
-	if criterionDTO.Origin == "user" {
-		text += " (you said)"
-	}
-	if criterionDTO.Origin == "forge" {
-		text += " (Forge suggests)"
-	}
-	return text
+	return fmt.Sprintf("%s %s (%s) %s", criterionDTO.ID, criterionDTO.Check, criterionDTO.Rubric, criterionDTO.Text)
 }
 
 // signatureText is "no", "yes, by <who> at <when>", plus a warning when the content changed after signing.
