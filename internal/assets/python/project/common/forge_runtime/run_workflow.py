@@ -182,16 +182,12 @@ class WorkflowRun:
             inputs = resolve_inputs(definition, self.outputs)
             context = create_node_context(self.options, node_id, self.outputs, self._surroundings_for(definition))
             context.llm = counting_client
-            stub_nodes = getattr(self.options, "stub_nodes", None)
-            should_stub = definition.get("kind") not in ("trigger", "human") and (
-                getattr(self.options, "sample_stubs", False)
-                or (stub_nodes is not None and node_id in stub_nodes)
-            )
-            if should_stub:
+            if getattr(self.options, "sample_stubs", False) and definition.get("kind") != "trigger":
                 from .sample_data import stub_output_for
-                output = stub_output_for(
-                    definition, self.workflow, self.options.clock.now(), getattr(self.options, "stub_outputs", None)
-                )
+                if definition.get("kind") == "human":
+                    output = inputs
+                else:
+                    output = stub_output_for(definition, self.workflow, self.options.clock.now())
             else:
                 output = run_node(definition, context, inputs, self.options.bodies.get(node_id), self.workflow.schemas)
             require_output_shape(definition, context, output, self.workflow.schemas)

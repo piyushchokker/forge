@@ -133,9 +133,11 @@ func nameListText(names []string) string {
 
 // successCriterionText is "<id> <check> <text>", with the rubric and origin when present.
 func successCriterionText(criterionDTO intakedtos.SuccessCriterionDTO) string {
-	text := fmt.Sprintf("%s %s %s", criterionDTO.ID, criterionDTO.Check, criterionDTO.Text)
+	text := criterionDTO.Text
 	if criterionDTO.Rubric != "" {
 		text = fmt.Sprintf("%s %s (%s) %s", criterionDTO.ID, criterionDTO.Check, criterionDTO.Rubric, criterionDTO.Text)
+	} else {
+		text = fmt.Sprintf("%s %s %s", criterionDTO.ID, criterionDTO.Check, criterionDTO.Text)
 	}
 	if criterionDTO.Origin == "user" {
 		text += " (you said)"

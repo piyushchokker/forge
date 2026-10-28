@@ -92,7 +92,6 @@ type SimulationResult struct {
 	Window   string                      `json:"sim_window"`
 	Ledger   map[string]string           `json:"ledger,omitempty"`
 	Failures []sharedmodels.CheckFailure `json:"failures,omitempty"`
-	Proof    *ProofSheet                 `json:"proof,omitempty"`
 }
 
 // CriterionResult is the L4 status of one success criterion (SC1…).

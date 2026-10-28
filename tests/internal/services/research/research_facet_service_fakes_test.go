@@ -215,7 +215,6 @@ func researchFacetEmitEvents(sink types.EventSink, runID string, facet string, e
 
 // fakeResearchPhaseService answers CurrentState with configurable gates. No other method may be called.
 type fakeResearchPhaseService struct {
-	mutex             sync.Mutex
 	gates             []sharedmodels.GateRecord
 	err               error
 	currentStateCalls int
@@ -224,8 +223,6 @@ type fakeResearchPhaseService struct {
 
 // CurrentState returns a project in the research phase holding the configured gates.
 func (phase *fakeResearchPhaseService) CurrentState() (*sharedmodels.ProjectState, error) {
-	phase.mutex.Lock()
-	defer phase.mutex.Unlock()
 	phase.currentStateCalls++
 	if phase.err != nil {
 		return nil, phase.err
