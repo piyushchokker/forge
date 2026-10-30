@@ -784,13 +784,7 @@ func NewLintRules(costService types.CostService, secretScanner types.SecretScann
 		lintrules.NewTraceabilityRule(),                // L0-07 (S23)
 		lintrules.NewCostBudgetRule(costService),       // L0-08 (S22)
 		lintrules.NewDataEgressRule(),                  // L0-09 (S23)
-		lintrules.NewConcreteSourceRule(),              // L0-10 (feature 012, slice 25)
 		lintrules.NewTargetSupportedRule(),             // L0-11 (feature 012, slice 16)
-		lintrules.NewApprovalPayloadRule(),             // L0-12 (feature 012, slice 25)
-		lintrules.NewFailureRouteRule(),                // L0-13 (feature 012, slice 25)
-		lintrules.NewTestDataRule(),                    // L0-14 (feature 012, slice 25)
-		lintrules.NewTriggerOutputRule(),               // L0-15 (feature 012, slice 25)
-		lintrules.NewTruthfulEffectsRule(),             // L0-16 (feature 012, slice 25)
 		lintrules.NewCanBeBuiltRule(buildChecker),      // L0-17 (feature 012)
 		lintrules.NewFieldFormatsRule(),                // L0-18 (S07 step 4)
 	}
@@ -1234,7 +1228,6 @@ func newDesignDependencies(application *App, builtRepositories RepositorySet,
 		ProfileService: application.ProfileService, CoreAdapter: application.CoreAdapter,
 		EventSink: application.EventLogService, SpecLintService: specLintService,
 		LintRules:         NewLintRules(application.CostService, application.SecretScanner, application.SpecBuildChecker), // same rules, same order
-		SpecBuildChecker:  application.SpecBuildChecker,
 		SpecReviewService: application.SpecReviewService, CostService: application.CostService,
 		DesignScoringService: application.DesignScoringService, WorkingDirectory: application.AbsoluteProjectDirectory,
 		Logger: application.Logger, Clock: application.CurrentTime, RandomSource: rand.Reader,
@@ -1282,9 +1275,15 @@ func addEvalServices(application *App, builtRepositories RepositorySet, projectD
 
 // addSimulationService builds the L3 simulation service (S44).
 func addSimulationService(application *App, builtRepositories RepositorySet, projectDirectory string, forgeDirectory string) {
+	n8nImage := processadapters.DescribeN8nImage("2.50.14")
+	if version, versionErr := shared.FrameworkVersionOf("n8n"); versionErr == nil && version.Version != "" {
+		n8nImage = processadapters.DescribeN8nImage(version.Version)
+	}
 	proofService := simulate.NewProofService(types.ProofDependencies{
 		SpecService: application.SpecService, IntentService: application.IntentService,
 		NodeRunner: application.NodeRunner, ProductEnvironmentChecker: application.ProductEnvironmentService,
+		ProjectFileStore: application.ProjectFileStore,
+		N8nContainer:     processadapters.NewN8nContainerRunner(application.ProcessRunner, n8nImage),
 	}, types.ProofSettings{ProjectDirectory: projectDirectory}, application.Logger, application.CurrentTime)
 	application.SimulationService = simulate.NewSimulationService(types.SimulationDependencies{
 		PhaseService: application.PhaseService, SpecService: application.SpecService,

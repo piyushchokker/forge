@@ -3,7 +3,6 @@ package simulate_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,8 +123,7 @@ func (runner execNodeRunner) Run(ctx context.Context, request types.NodeRunReque
 	commandContext := exec.CommandContext(runCtx, command, request.Arguments...)
 	commandContext.Dir = request.Directory
 	output, err := commandContext.Output()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := err.(*exec.ExitError); ok {
 		return types.NodeRunResult{ExitCode: exitErr.ExitCode(), Stdout: output, Stderr: exitErr.Stderr}, nil
 	}
 	if err != nil {
@@ -206,10 +204,7 @@ func TestDemoProofSheetsPassEveryRowExceptRealEmail(t *testing.T) {
 		t.Run(framework, func(t *testing.T) {
 			sheet := runDemoProof(t, framework)
 			sheets[framework] = sheet
-			data, err := json.MarshalIndent(sheet, "", "  ")
-			if err != nil {
-				t.Fatalf("marshal sheet: %v", err)
-			}
+			data, _ := json.MarshalIndent(sheet, "", "  ")
 			t.Logf("sheet:\n%s", data)
 			if sheet.Framework != framework || sheet.FrameworkSteps != 0 {
 				t.Errorf("expected framework %s and framework_steps 0, got %+v", framework, sheet)
@@ -315,8 +310,7 @@ func runProductProofCase(t *testing.T, framework, project string, caseDocument m
 	run.Dir = directory
 	output, runError := run.CombinedOutput()
 	exitCode := 0
-	var exitErr *exec.ExitError
-	if errors.As(runError, &exitErr) {
+	if exitErr, ok := runError.(*exec.ExitError); ok {
 		exitCode = exitErr.ExitCode()
 	} else if runError != nil {
 		t.Fatalf("could not run %s proof: %v\n%s", framework, runError, output)

@@ -177,12 +177,8 @@ func (service *eventEmittingPhaseService) reportStart(phase sharedmodels.Project
 		return
 	}
 	startedAt := service.clock()
-	event, eventError := eventadapters.NewEvent(service.runID(), eventadapters.EventTypePhaseStarted, types.PhaseStartedData{Phase: string(phase)})
-	if eventError == nil {
-		event.At = startedAt
-		eventError = service.sink.Emit(event)
-	}
-	if eventError != nil { // the event log has logged it
+	saveError := eventadapters.EmitPayload(service.sink, service.runID(), eventadapters.EventTypePhaseStarted, types.PhaseStartedData{Phase: string(phase)})
+	if saveError != nil { // the event log has logged it
 		service.unsavedStarts[phase] = startedAt
 	}
 }
@@ -218,9 +214,8 @@ func (service *eventEmittingPhaseService) emitFinished(data types.PhaseFinishedD
 		startedAt = service.clock()
 		service.reportStart(phase)
 	}
-	finishedAt := service.clock()
-	data.DurationMS = finishedAt.Sub(startedAt).Milliseconds()
+	data.DurationMS = service.clock().Sub(startedAt).Milliseconds()
 	delete(service.unsavedStarts, phase)
 	service.startedInRun = slices.DeleteFunc(service.startedInRun, func(open sharedmodels.ProjectPhase) bool { return open == phase })
-	eventadapters.EmitPayloadAt(service.sink, service.runID(), eventadapters.EventTypePhaseFinished, data, finishedAt)
+	eventadapters.EmitBestEffort(service.sink, service.runID(), eventadapters.EventTypePhaseFinished, data)
 }
