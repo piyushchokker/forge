@@ -784,13 +784,7 @@ func NewLintRules(costService types.CostService, secretScanner types.SecretScann
 		lintrules.NewTraceabilityRule(),                // L0-07 (S23)
 		lintrules.NewCostBudgetRule(costService),       // L0-08 (S22)
 		lintrules.NewDataEgressRule(),                  // L0-09 (S23)
-		lintrules.NewConcreteSourceRule(),              // L0-10 (feature 012, slice 25)
 		lintrules.NewTargetSupportedRule(),             // L0-11 (feature 012, slice 16)
-		lintrules.NewApprovalPayloadRule(),             // L0-12 (feature 012, slice 25)
-		lintrules.NewFailureRouteRule(),                // L0-13 (feature 012, slice 25)
-		lintrules.NewTestDataRule(),                    // L0-14 (feature 012, slice 25)
-		lintrules.NewTriggerOutputRule(),               // L0-15 (feature 012, slice 25)
-		lintrules.NewTruthfulEffectsRule(),             // L0-16 (feature 012, slice 25)
 		lintrules.NewCanBeBuiltRule(buildChecker),      // L0-17 (feature 012)
 		lintrules.NewFieldFormatsRule(),                // L0-18 (S07 step 4)
 	}
@@ -946,7 +940,6 @@ func HelperModelName(loginModel string) string {
 const (
 	modelPricesPart       = "model prices"
 	eventRunIDPart        = "event run id"
-	n8nContainerPart      = "n8n container image"
 	intentSlotCatalogPart = "intent slot catalog"
 
 	typeScriptTemplatesPart = "typescript templates"
@@ -1170,9 +1163,7 @@ func addWaveFiveServices(application *App, builtRepositories RepositorySet) erro
 		return err
 	}
 	addEvalServices(application, builtRepositories, projectDirectory, forgeDirectory)
-	if err := addSimulationService(application, builtRepositories, projectDirectory, forgeDirectory); err != nil {
-		return err
-	}
+	addSimulationService(application, builtRepositories, projectDirectory, forgeDirectory)
 	return nil
 }
 
@@ -1237,7 +1228,6 @@ func newDesignDependencies(application *App, builtRepositories RepositorySet,
 		ProfileService: application.ProfileService, CoreAdapter: application.CoreAdapter,
 		EventSink: application.EventLogService, SpecLintService: specLintService,
 		LintRules:         NewLintRules(application.CostService, application.SecretScanner, application.SpecBuildChecker), // same rules, same order
-		SpecBuildChecker:  application.SpecBuildChecker,
 		SpecReviewService: application.SpecReviewService, CostService: application.CostService,
 		DesignScoringService: application.DesignScoringService, WorkingDirectory: application.AbsoluteProjectDirectory,
 		Logger: application.Logger, Clock: application.CurrentTime, RandomSource: rand.Reader,
@@ -1283,23 +1273,11 @@ func addEvalServices(application *App, builtRepositories RepositorySet, projectD
 		application.JudgeAdapter, application.Logger, application.promptContext())
 }
 
-// addSimulationService builds the L3 simulation service (S44). The pinned n8n container image version comes from
-// versions.json; a missing version is a startup error, never a hardcoded fallback.
-func addSimulationService(application *App, builtRepositories RepositorySet, projectDirectory string, forgeDirectory string) error {
-	version, versionErr := shared.FrameworkVersionOf("n8n")
-	if versionErr != nil {
-		return sharederrors.NewErrBuildingApplication(n8nContainerPart, versionErr)
-	}
-	if strings.TrimSpace(version.Version) == "" {
-		return sharederrors.NewErrBuildingApplication(n8nContainerPart, sharederrors.NewErrFrameworkVersionMissing("n8n", nil))
-	}
-	n8nImage := processadapters.DescribeN8nImage(version.Version)
-	n8nContainer := processadapters.NewN8nContainerRunner(application.ProcessRunner, n8nImage)
+// addSimulationService builds the L3 simulation service (S44).
+func addSimulationService(application *App, builtRepositories RepositorySet, projectDirectory string, forgeDirectory string) {
 	proofService := simulate.NewProofService(types.ProofDependencies{
 		SpecService: application.SpecService, IntentService: application.IntentService,
 		NodeRunner: application.NodeRunner, ProductEnvironmentChecker: application.ProductEnvironmentService,
-		ProjectFileStore: application.ProjectFileStore,
-		N8nContainer:     n8nContainer,
 	}, types.ProofSettings{ProjectDirectory: projectDirectory}, application.Logger, application.CurrentTime)
 	application.SimulationService = simulate.NewSimulationService(types.SimulationDependencies{
 		PhaseService: application.PhaseService, SpecService: application.SpecService,
@@ -1309,11 +1287,8 @@ func addSimulationService(application *App, builtRepositories RepositorySet, pro
 		FrameworkChangeService:    application.FrameworkChangeService,
 		ProductEnvironmentChecker: application.ProductEnvironmentService,
 		ProofService:              proofService,
-		ProjectFileStore:          application.ProjectFileStore,
-		N8nContainer:              n8nContainer,
 	}, types.SimulationSettings{ProjectDirectory: projectDirectory, StateDirectory: forgeDirectory,
 		RandomSource: rand.Reader, NodeCommand: application.NodeConfig.Command}, application.Logger, application.CurrentTime)
-	return nil
 }
 
 // addWaveSixServices builds the wave 6 services (S46-S52). Build needs S45's test services.

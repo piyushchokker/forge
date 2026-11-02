@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"harness_cli/compile-target/definitions"
 	"harness_cli/internal/apperrors/builderrors"
 	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/models/buildmodels"
@@ -224,26 +223,25 @@ func (service *compileService) CheckSpecForFramework(framework string, spec *des
 	if err != nil {
 		return nil, err
 	}
-	// 2. The build checks the shared spec rules before any target runs. TypeScript and plain Python targets also
-	//    include these shared checks; direct n8n gets them here without the TypeScript block/language rules.
-	sharedProblems := definitions.ProblemsOf(definitions.FindUnsupportedParts(spec, intent))
-	problems := appendNewProblems(service.findSpecRuleProblems(spec), sharedProblems)
-	problems = appendNewProblems(problems, frameworkTarget.CheckSpec(spec, intent))
-	if frameworkTarget.Name() == buildmodels.CompileTargetTypeScript || frameworkTarget.Name() == intakemodels.FrameworkPython {
-		// TypeScript and plain Python are built directly, without a TypeScript intermediate.
+	// 2. The build checks the spec rules before any target runs.
+	problems := appendNewProblems(service.findSpecRuleProblems(spec), frameworkTarget.CheckSpec(spec, intent))
+	if isBuiltDirectly(frameworkTarget.Name()) {
+		// TypeScript, plain Python and CrewAI are built directly, without a TypeScript intermediate.
 		return problems, nil
 	}
-	if frameworkTarget.Name() == intakemodels.FrameworkN8n {
-		// n8n is built directly too and has its own block rules; never add the TypeScript target's rules.
-		return problems, nil
-	}
-	// 3. Until slices 20 to 22 make the other frameworks direct, they keep today's TypeScript-first path, so a
+	// 3. Until slices 19 to 22 make the other frameworks direct, they keep today's TypeScript-first path, so a
 	//    design for one of them must pass the TypeScript check too.
 	typeScriptTarget, err := service.findTarget(buildmodels.CompileTargetTypeScript)
 	if err != nil {
 		return nil, err
 	}
 	return appendNewProblems(problems, typeScriptTarget.CheckSpec(spec, intent)), nil
+}
+
+// isBuiltDirectly reports whether a framework's build strategy no longer uses the TypeScript intermediate.
+func isBuiltDirectly(framework string) bool {
+	return framework == buildmodels.CompileTargetTypeScript || framework == intakemodels.FrameworkPython ||
+		framework == intakemodels.FrameworkCrewAI
 }
 
 // appendNewProblems adds the problems whose path is not in the list yet, so one wrong part is reported once. A warning

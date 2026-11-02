@@ -44,7 +44,7 @@ func (service *buildService) runWholeWorkflowSample(ctx context.Context, run *bu
 	}
 	if program.Runtime == shared.RuntimePython {
 		request.Program = run.productPythonProgram
-		request.Environment = service.pythonBuildEnvironment()
+		request.Environment = service.pythonBuildEnvironment(productFramework)
 	}
 	return sampleRunResult(ctx, runner, request, stage)
 }
@@ -143,7 +143,12 @@ func buildSampleCase(spec *designmodels.WorkflowSpec, stage string, stubNodes []
 	for _, node := range spec.Nodes {
 		sample := sampleOutputForNode(spec, node, catalogue, catalogueErr)
 		stubOutputs[node.ID] = sample
-		addConnectorSampleAnswer(connectors, node, sample)
+		if node.Kind == designmodels.NodeKindAction && node.Uses != "" {
+			connector, operation, ok := definitions.SplitUses(node.Uses)
+			if ok {
+				connectors[connector+"."+operation] = []any{map[string]any{"returns": sample}}
+			}
+		}
 		if node.Kind == designmodels.NodeKindLLM {
 			text, err := json.Marshal(sample)
 			if err != nil {
@@ -177,18 +182,6 @@ func buildSampleCase(spec *designmodels.WorkflowSpec, stage string, stubNodes []
 	}, nil
 }
 
-// addConnectorSampleAnswer records the sample return value for an action node's connector call.
-func addConnectorSampleAnswer(connectors map[string]any, node designmodels.SpecNode, sample any) {
-	if node.Kind != designmodels.NodeKindAction || node.Uses == "" {
-		return
-	}
-	connector, operation, ok := definitions.SplitUses(node.Uses)
-	if !ok {
-		return
-	}
-	connectors[connector+"."+operation] = []any{map[string]any{"returns": sample}}
-}
-
 // proofSampleFeedXML is the sample RSS feed a real feed.read step reads in a whole-workflow sample run.
 func proofSampleFeedXML() string {
 	return `<?xml version="1.0"?><rss version="2.0"><channel><item><title>` + proofSampleNewsTitle +
@@ -198,20 +191,25 @@ func proofSampleFeedXML() string {
 // sampleOutputForNode builds a schema-shaped sample output for one spec node, using a block's example output
 // when the step is a known block.
 func sampleOutputForNode(spec *designmodels.WorkflowSpec, node designmodels.SpecNode, catalogue definitions.BlockCatalogue, catalogueErr error) any {
-	if example, ok := blockExampleOutput(node, catalogue, catalogueErr); ok {
-		if node.Kind == designmodels.NodeKindBranch {
-			return branchExampleForNode(spec, node, example)
+	if node.Block != "" && catalogueErr == nil {
+		if definition, found := catalogue.Definition(node.Block); found && len(definition.ExampleOut) > 0 {
+			example := cloneJSONValue(definition.ExampleOut)
+			if node.Kind == designmodels.NodeKindBranch {
+				return branchExampleForNode(spec, node, example)
+			}
+			return example
 		}
-		return example
 	}
-	switch node.Kind {
-	case designmodels.NodeKindCheck:
+	if node.Kind == designmodels.NodeKindCheck {
 		return map[string]any{"passed": true, "failures": []any{}}
-	case designmodels.NodeKindBranch:
+	}
+	if node.Kind == designmodels.NodeKindBranch {
 		return map[string]any{"take": directSuccessorsOf(spec, node.ID)}
-	case designmodels.NodeKindMap:
+	}
+	if node.Kind == designmodels.NodeKindMap {
 		return map[string]any{"items": []any{}}
-	case designmodels.NodeKindStore:
+	}
+	if node.Kind == designmodels.NodeKindStore {
 		return map[string]any{"key": "sample", "seen": false}
 	}
 	schema, found := spec.Schemas[node.Out.Schema]
@@ -221,40 +219,25 @@ func sampleOutputForNode(spec *designmodels.WorkflowSpec, node designmodels.Spec
 	return sampleValueOfSchema(schema, node.ID)
 }
 
-// blockExampleOutput returns a known block's cloned example output when the catalogue has one.
-func blockExampleOutput(node designmodels.SpecNode, catalogue definitions.BlockCatalogue, catalogueErr error) (any, bool) {
-	if node.Block == "" || catalogueErr != nil {
-		return nil, false
-	}
-	definition, found := catalogue.Definition(node.Block)
-	if !found || len(definition.ExampleOut) == 0 {
-		return nil, false
-	}
-	return cloneJSONValue(definition.ExampleOut), true
-}
-
 // branchExampleForNode keeps a block's branch example when it names real successors, else takes every successor.
 func branchExampleForNode(spec *designmodels.WorkflowSpec, node designmodels.SpecNode, example any) any {
 	successors := directSuccessorsOf(spec, node.ID)
 	object, isObject := example.(map[string]any)
-	if !isObject {
-		return map[string]any{"take": successors}
-	}
-	take, ok := object["take"].([]any)
-	if !ok || len(take) == 0 || !branchTakeIsValid(take, successors) {
+	if isObject {
+		if take, ok := object["take"].([]any); ok && len(take) > 0 {
+			valid := true
+			for _, entry := range take {
+				if !containsString(successors, fmt.Sprint(entry)) {
+					valid = false
+				}
+			}
+			if valid {
+				return object
+			}
+		}
 		return map[string]any{"passed": object["passed"], "take": successors}
 	}
-	return object
-}
-
-// branchTakeIsValid reports whether every branch example successor is a real successor of the node.
-func branchTakeIsValid(take []any, successors []string) bool {
-	for _, entry := range take {
-		if !containsString(successors, fmt.Sprint(entry)) {
-			return false
-		}
-	}
-	return true
+	return map[string]any{"take": successors}
 }
 
 // containsString reports whether list holds wanted.

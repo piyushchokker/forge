@@ -209,8 +209,7 @@ type DesignServiceDependencies struct {
 	CoreAdapter          CoreAdapter
 	EventSink            EventSink
 	SpecLintService      SpecLintService
-	LintRules            []Rule           // the same rules the lint service runs; used for the prompt list
-	SpecBuildChecker     SpecBuildChecker // L0-17 check used when a patch is rechecked
+	LintRules            []Rule // the same rules the lint service runs; used for the prompt list
 	SpecReviewService    SpecReviewService
 	CostService          CostService
 	DesignScoringService DesignScoringService

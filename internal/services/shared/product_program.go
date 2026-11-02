@@ -55,11 +55,11 @@ func ProductProgramFor(target *sharedmodels.ProductTarget) (ProductProgram, erro
 	case intakemodels.FrameworkAgentSDK:
 		return ProductProgram{Framework: framework, Runtime: RuntimeNode, Directory: "exports/agent-sdk", Entry: "src/main.ts", TestedFolder: "exports/agent-sdk", Status: TestStatusConverted, Scheduler: SchedulerLocal}, nil
 	case intakemodels.FrameworkCrewAI:
-		return ProductProgram{Framework: framework, Runtime: RuntimePython, Directory: "exports/crewai", Entry: "main.py", TestedFolder: "exports/crewai", Status: TestStatusConverted, Scheduler: SchedulerLocal}, nil
+		return ProductProgram{Framework: framework, Runtime: RuntimePython, Directory: "exports/crewai", Entry: "main.py", TestedFolder: "exports/crewai", Status: TestStatusTested, Scheduler: SchedulerLocal}, nil
 	case intakemodels.FrameworkLangGraph:
 		return ProductProgram{Framework: framework, Runtime: RuntimePython, Directory: "exports/langgraph", Entry: "main.py", TestedFolder: "exports/langgraph", Status: TestStatusConverted, Scheduler: SchedulerLocal}, nil
 	case intakemodels.FrameworkN8n:
-		return ProductProgram{Framework: framework, Runtime: RuntimeN8n, Directory: "exports/n8n", Entry: "workflow.json", TestedFolder: "exports/n8n", Status: TestStatusTested, Scheduler: SchedulerN8n}, nil
+		return ProductProgram{Framework: framework, Runtime: RuntimeN8n, Directory: "exports/n8n", Entry: "workflow.json", TestedFolder: "exports/n8n", Status: TestStatusConverted, Scheduler: SchedulerN8n}, nil
 	}
 	return ProductProgram{}, sharederrors.NewErrUnknownFramework(framework, intakemodels.FrameworkOptions())
 }

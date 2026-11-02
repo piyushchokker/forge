@@ -141,7 +141,42 @@ func pythonFakeInstaller(t *testing.T) string {
 	}
 	packages := t.TempDir()
 	for path, content := range map[string]string{
-		"crewai/__init__.py":                "",
+		"crewai/__init__.py": `import types
+
+class BaseLLM:
+    def __init__(self, **settings):
+        self.settings = settings
+        self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    def _track_token_usage_internal(self, usage):
+        for name in self.usage:
+            self.usage[name] += int(usage.get(name, 0) or 0)
+    def get_token_usage_summary(self):
+        return types.SimpleNamespace(**self.usage)
+    def call(self, messages, tools=None, callbacks=None, available_functions=None, from_task=None, from_agent=None, response_model=None):
+        self._track_token_usage_internal({"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
+        return "fake model answer"
+
+class Agent:
+    def __init__(self, **settings):
+        self.__dict__.update(settings)
+
+class Task:
+    def __init__(self, **settings):
+        self.__dict__.update(settings)
+
+class Crew:
+    def __init__(self, **settings):
+        self.tasks = settings.get("tasks", [])
+    def kickoff(self):
+        raws = []
+        for task in self.tasks:
+            raws.append(str(task.agent.llm.call(messages=[{"role": "user", "content": task.description}])))
+        usage = types.SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2)
+        return types.SimpleNamespace(raw=raws[-1] if raws else "", tasks_output=[types.SimpleNamespace(raw=raw) for raw in raws], token_usage=usage)
+
+def LLM(**settings):
+    return BaseLLM(**settings)
+`,
 		"crewai-1.15.52.dist-info/METADATA": "Metadata-Version: 2.1\nName: crewai\nVersion: 1.15.52\n",
 		"mcp-1.30.0.dist-info/METADATA":     "Metadata-Version: 2.1\nName: mcp\nVersion: 1.30.0\n",
 		"mcp/__init__.py":                   "",
@@ -163,7 +198,6 @@ export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$packages"
 case "$1" in
 "--version") echo "Python 3.12.4" ;;
 "-m") hold="${0%/*}/../../`+pythonHoldInstallFile+`"
-case "$0" in *"/.forge/updates/"*) hold=/nonexistent ;; esac
 if [ -f "$hold" ]; then while [ -f "$hold" ]; do /bin/sleep 0.05; done; exit 1; fi
 /bin/rm -rf "$packages"; /bin/cp -R "`+packages+`" "$packages" ;;
 "-I") shift; "`+realPython+`" -S "$@" >/dev/null; exitCode=$?; echo "Python 3.12.4"; exit $exitCode ;;
