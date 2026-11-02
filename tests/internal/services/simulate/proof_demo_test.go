@@ -3,6 +3,7 @@ package simulate_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +40,7 @@ func proofDemoSpec() *designmodels.WorkflowSpec {
 			{ID: "new_items", Kind: designmodels.NodeKindTransform, Block: "list.new_only", Settings: map[string]any{"key": "link"}, In: map[string]string{"items": "fetch_news.out.items"}},
 			{ID: "has_news", Kind: designmodels.NodeKindBranch, Block: "flow.condition", Settings: map[string]any{"field": "items", "not_equals": []any{}, "true_node": "write_summary", "false_node": "nothing_new"}, In: map[string]string{"items": "new_items.out.items"}},
 			{ID: "write_summary", Kind: designmodels.NodeKindLLM, Block: "text.write", Settings: map[string]any{"prompt": "Summarise the news items."}, In: map[string]string{"items": "new_items.out.items"}},
-			{ID: "ask", Kind: designmodels.NodeKindHuman, Block: "approval.ask", Settings: map[string]any{"channel": "cli", "message": "Send the news email?"}, In: map[string]string{"text": "write_summary.out.text"}},
+			{ID: "ask", Kind: designmodels.NodeKindHuman, Block: "approval.ask", Settings: map[string]any{"channel": "email:owner@example.com", "message": "Send the news email?"}, In: map[string]string{"text": "write_summary.out.text"}},
 			{ID: "send_email", Kind: designmodels.NodeKindAction, Block: "email.send", Settings: map[string]any{"to": "owner@example.com", "subject": "Daily news", "body": "{{ write_summary.out.text }}"}},
 			{ID: "nothing_new", Kind: designmodels.NodeKindAction, Block: "log.write", Settings: map[string]any{"message": "nothing new", "level": "info"}},
 		},
@@ -123,7 +124,8 @@ func (runner execNodeRunner) Run(ctx context.Context, request types.NodeRunReque
 	commandContext := exec.CommandContext(runCtx, command, request.Arguments...)
 	commandContext.Dir = request.Directory
 	output, err := commandContext.Output()
-	if exitErr, ok := err.(*exec.ExitError); ok {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
 		return types.NodeRunResult{ExitCode: exitErr.ExitCode(), Stdout: output, Stderr: exitErr.Stderr}, nil
 	}
 	if err != nil {
@@ -138,6 +140,10 @@ type proofSpecFake struct {
 }
 
 func (fake *proofSpecFake) GetSpec(string) (*designmodels.WorkflowSpec, error) { return fake.spec, nil }
+
+func (fake *proofSpecFake) SpecHash(*designmodels.WorkflowSpec) (string, error) {
+	return strings.Repeat("a", 64), nil
+}
 
 type proofIntentFake struct {
 	types.IntentService
@@ -204,7 +210,10 @@ func TestDemoProofSheetsPassEveryRowExceptRealEmail(t *testing.T) {
 		t.Run(framework, func(t *testing.T) {
 			sheet := runDemoProof(t, framework)
 			sheets[framework] = sheet
-			data, _ := json.MarshalIndent(sheet, "", "  ")
+			data, err := json.MarshalIndent(sheet, "", "  ")
+			if err != nil {
+				t.Fatalf("marshal sheet: %v", err)
+			}
 			t.Logf("sheet:\n%s", data)
 			if sheet.Framework != framework || sheet.FrameworkSteps != 0 {
 				t.Errorf("expected framework %s and framework_steps 0, got %+v", framework, sheet)
@@ -345,7 +354,8 @@ func runProductProofCase(t *testing.T, framework, project string, caseDocument m
 	run.Dir = directory
 	output, runError := run.CombinedOutput()
 	exitCode := 0
-	if exitErr, ok := runError.(*exec.ExitError); ok {
+	var exitErr *exec.ExitError
+	if errors.As(runError, &exitErr) {
 		exitCode = exitErr.ExitCode()
 	} else if runError != nil {
 		t.Fatalf("could not run %s proof: %v\n%s", framework, runError, output)
