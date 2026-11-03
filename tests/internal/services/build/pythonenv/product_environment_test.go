@@ -124,7 +124,6 @@ func (fixture *environmentFixture) answer(request types.ProcessRequest) *testuti
 	if createsEnvironment(request.Command) {
 		fixture.createdCounter++
 		_ = fixture.projectStore.WriteFile(environmentTestPythonRelativePath, []byte("#!python\n"))
-		_ = fixture.projectStore.WriteFile("exports/crewai/.venv/pyvenv.cfg", []byte("version = 3.12.4\n"))
 		return &testutil.FakeAnswer{}
 	}
 	if installsPackages(request.Command) {
@@ -184,7 +183,7 @@ func packageLinesOfCommand(command []string) []string {
 // environment, the way a finished install leaves them.
 func writeInstalledPackageFiles(store types.FileStore, prefix string, packages []string) {
 	modules := map[string][]string{
-		"crewai":    {"crewai/__init__.py", "crewai/agent.py"},
+		"crewai":    {"crewai/__init__.py"},
 		"mcp":       {"mcp/__init__.py", "mcp/client/__init__.py", "mcp/client/stdio.py"},
 		"langgraph": {"langgraph/__init__.py", "langgraph/graph.py"},
 		"openai":    {"openai/__init__.py"},
@@ -195,19 +194,13 @@ func writeInstalledPackageFiles(store types.FileStore, prefix string, packages [
 		if name == "crewai" {
 			metadata += "Requires-Dist: pydantic>=2.0\n"
 		}
-		distDirectory := prefix + "/" + name + "-" + version + ".dist-info"
-		if err := store.WriteFile(distDirectory+"/METADATA", []byte(metadata)); err != nil {
+		if err := store.WriteFile(prefix+"/"+name+"-"+version+".dist-info/METADATA", []byte(metadata)); err != nil {
 			panic(err)
 		}
-		recordLines := []string{"METADATA,,"}
 		for _, modulePath := range modules[name] {
 			if err := store.WriteFile(prefix+"/"+modulePath, nil); err != nil {
 				panic(err)
 			}
-			recordLines = append(recordLines, modulePath+",,")
-		}
-		if err := store.WriteFile(distDirectory+"/RECORD", []byte(strings.Join(recordLines, "\n")+"\n")); err != nil {
-			panic(err)
 		}
 	}
 	for _, line := range packages {

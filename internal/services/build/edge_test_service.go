@@ -33,7 +33,6 @@ const (
 	edgeNodeAvailableAssertionText = "node is available"
 	edgeFileWriteAssertionText     = "edge test file is written"
 	edgeRunAssertionText           = "edge test runs"
-	edgeN8nNotCheckedNote          = "not checked: n8n products run in n8n, not with node; L2 edge tests are not checked here (covered by the n8n container check/proof)"
 )
 
 // DefaultEdgeTestSettings returns the default settings.
@@ -125,11 +124,6 @@ func (service *edgeTestService) RunEdgeTests(ctx context.Context) (verifymodels.
 	if err != nil {
 		return verifymodels.LayerResult{}, err
 	}
-	if specTargetsN8n(spec) {
-		layer := verifymodels.LayerResult{Status: sharedmodels.CheckStatusUnknown, Notes: []string{edgeN8nNotCheckedNote}}
-		service.logFinished(layer)
-		return layer, nil
-	}
 	// 3. A spec without edges has nothing to test.
 	if len(spec.Edges) == 0 {
 		return verifymodels.LayerResult{Status: sharedmodels.CheckStatusUnknown, Notes: []string{edgeNoEdgesNote}}, nil
@@ -138,7 +132,7 @@ func (service *edgeTestService) RunEdgeTests(ctx context.Context) (verifymodels.
 	plans, notes := service.planEdges(spec)
 	// 4b. A directly built Python product runs its own edge tests, never the TypeScript harness.
 	program, programError := shared.ProductProgramFor(spec.Target)
-	if programError == nil && isDirectPythonProduct(program) && service.pythonRunner != nil && service.environmentChecker != nil {
+	if programError == nil && program.Runtime == shared.RuntimePython && service.pythonRunner != nil && service.environmentChecker != nil {
 		layer, err := service.runPythonEdgeTests(ctx, program, spec, plans, notes)
 		if err != nil {
 			return verifymodels.LayerResult{}, err

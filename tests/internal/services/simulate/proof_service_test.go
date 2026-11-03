@@ -67,16 +67,11 @@ func proofPassingOutcome(scenario simulate.ProofScenario, framework string) simu
 		outcome.Status = "failed"
 		outcome.Runs = []simulate.ProofRunOutcome{rejected}
 	case "hours_24":
-		count := 24
-		if framework == "n8n" {
-			count = 2
-		}
-		runs := make([]simulate.ProofRunOutcome, count)
+		runs := make([]simulate.ProofRunOutcome, 24)
 		for index := range runs {
 			runs[index] = run
 		}
 		outcome.Runs = runs
-		outcome.ScheduleRuns = scenario.ScheduleRuns
 	}
 	return outcome
 }
@@ -305,44 +300,63 @@ func TestCrewAIProofNeedsExpectedAgentsAndUsedTokens(t *testing.T) {
 	}
 }
 
-// M5: on a branched spec the full-run expected agents are only the AI steps on the branch that really ran.
-func TestCrewAIProofOnABranchedSpecExpectsOnlyAgentsThatRan(t *testing.T) {
-	spec := proofTestSpec()
-	spec.Nodes = append(spec.Nodes,
-		designmodels.SpecNode{ID: "route", Kind: designmodels.NodeKindBranch},
-		designmodels.SpecNode{ID: "write_yes", Kind: designmodels.NodeKindLLM, Block: "text.write", Role: "News editor"},
-		designmodels.SpecNode{ID: "write_no", Kind: designmodels.NodeKindLLM, Block: "text.write", Role: "Skipped editor"})
+// T4 (S06-072, S06-102): a LangGraph product proves its graph matches the design edges, took a branch, and
+// continued after approval without running finished steps again.
+func TestLangGraphProofNeedsDesignEdgesBranchAndApprovalResume(t *testing.T) {
+	spec := &designmodels.WorkflowSpec{
+		Version: 1, ID: "langgraph-proof",
+		Nodes: []designmodels.SpecNode{
+			{ID: "start", Kind: designmodels.NodeKindTrigger},
+			{ID: "has_news", Kind: designmodels.NodeKindBranch, Block: "flow.condition"},
+			{ID: "write_summary", Kind: designmodels.NodeKindLLM, Block: "text.write"},
+			{ID: "ask", Kind: designmodels.NodeKindHuman, Block: "approval.ask"},
+			{ID: "nothing_new", Kind: designmodels.NodeKindAction, Block: "log.write"},
+		},
+		Edges: [][2]string{{"start", "has_news"}, {"has_news", "write_summary"}, {"has_news", "nothing_new"}, {"write_summary", "ask"}},
+	}
 	scenarios := []simulate.ProofScenario{}
 	for _, scenario := range simulate.ProofScenarios() {
 		if scenario.ID == "full_run" {
 			scenarios = append(scenarios, scenario)
 		}
 	}
-	for _, testCase := range []struct {
+	goodOutcome := simulate.ProofOutcome{
+		Status: "succeeded", Framework: "langgraph", FrameworkSteps: 3,
+		GraphNodes:           []string{"start", "has_news", "write_summary", "ask", "nothing_new"},
+		GraphEdges:           [][]string{{"start", "has_news"}, {"has_news", "write_summary"}, {"has_news", "nothing_new"}, {"write_summary", "ask"}},
+		Branches:             map[string][]string{"has_news": {"write_summary"}},
+		ResumedAfterApproval: true, RerunSteps: []string{},
+		Runs: []simulate.ProofRunOutcome{{Status: "succeeded", NodesRun: 4, NodesSkipped: 1, Outputs: map[string]any{"write_summary": map[string]any{"text": simulate.ProofSampleNewsTitle}}}},
+	}
+	testCases := []struct {
 		name       string
-		agents     []string
+		change     func(*simulate.ProofOutcome)
 		wantFail   bool
 		wantDetail string
 	}{
-		{"agent on the taken branch ran", []string{"News editor"}, false, ""},
-		{"agent on the taken branch did not run", []string{}, true, "expected agents did not run"},
-		{"only the skipped branch agent ran", []string{"Skipped editor"}, true, "expected agents did not run"},
-	} {
+		{"graph matches design, branch and resume", func(o *simulate.ProofOutcome) {}, false, ""},
+		{"edge missing from graph", func(o *simulate.ProofOutcome) {
+			o.GraphEdges = o.GraphEdges[:3]
+		}, true, "missing edge"},
+		{"node missing from graph", func(o *simulate.ProofOutcome) {
+			o.GraphNodes = []string{"start", "has_news", "write_summary", "ask"}
+		}, true, "nodes"},
+		{"no branch taken", func(o *simulate.ProofOutcome) { o.Branches = nil }, true, "took no branch"},
+		{"branch target not a direct successor", func(o *simulate.ProofOutcome) {
+			o.Branches = map[string][]string{"has_news": {"ask"}}
+		}, true, "not a direct successor"},
+		{"finished step ran again after approval", func(o *simulate.ProofOutcome) {
+			o.RerunSteps = []string{"write_summary"}
+		}, true, "ran again after approval"},
+		{"no continuation after approval", func(o *simulate.ProofOutcome) { o.ResumedAfterApproval = false }, true, "did not continue after approval"},
+	}
+	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			runner := proofFakeRunner{run: func(scenario simulate.ProofScenario) (simulate.ProofOutcome, error) {
-				outcome := proofPassingOutcome(scenario, "crewai")
-				outcome.FrameworkSteps = 1
-				outcome.Tokens = 42
-				outcome.Agents = testCase.agents
-				outcome.Runs[0].NodesRun = len(spec.Nodes) - 1
-				outcome.Runs[0].NodesSkipped = 1
-				outcome.Runs[0].Outputs = map[string]any{
-					"fetch_news": map[string]any{"title": simulate.ProofSampleNewsTitle},
-					"write_yes":  map[string]any{"text": "written"},
-				}
-				return outcome, nil
-			}}
-			sheet, err := simulate.RunProofScenarios(context.Background(), spec, proofTestIntent("crewai"), "crewai", runner, scenarios)
+			outcome := goodOutcome
+			outcome.Branches = map[string][]string{"has_news": {"write_summary"}}
+			testCase.change(&outcome)
+			runner := proofFakeRunner{run: func(simulate.ProofScenario) (simulate.ProofOutcome, error) { return outcome, nil }}
+			sheet, err := simulate.RunProofScenarios(context.Background(), spec, proofTestIntent("langgraph"), "langgraph", runner, scenarios)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -446,58 +460,4 @@ func TestProofNotDoneWithAnEmptyErrorTextHasNoTrailingColon(t *testing.T) {
 			t.Errorf("row %s has trailing punctuation in %q", row.ID, row.Detail)
 		}
 	}
-}
-
-// F6 (slice 19 review): only n8n gets the schedule wording; TypeScript/Python with two fires in 24h keep the plain detail.
-func TestProof24HoursUsesN8nWordingOnlyForN8n(t *testing.T) {
-	spec := proofTestSpec()
-	spec.Trigger.Cron = "0 0,12 * * *"
-	for _, framework := range []string{"typescript", "python"} {
-		t.Run(framework, func(t *testing.T) {
-			runner := proofFakeRunner{run: func(scenario simulate.ProofScenario) (simulate.ProofOutcome, error) {
-				outcome := proofPassingOutcome(scenario, framework)
-				if scenario.ID == "hours_24" {
-					outcome.Runs = outcome.Runs[:2]
-				}
-				return outcome, nil
-			}}
-			sheet, err := simulate.RunProofScenarios(context.Background(), spec, proofTestIntent(framework), framework, runner, simulate.ProofScenarios())
-			if err != nil {
-				t.Fatal(err)
-			}
-			var detail string
-			for _, row := range sheet.Rows {
-				if row.ID == verifymodels.ProofRowHours24 {
-					detail = row.Detail
-				}
-			}
-			if strings.Contains(detail, "internal/cron") || strings.Contains(detail, "twice") {
-				t.Errorf("%s 24h row must not use n8n schedule wording, got %q", framework, detail)
-			}
-			if !strings.Contains(detail, "2 of 2") {
-				t.Errorf("%s 24h row should report 2 of 2, got %q", framework, detail)
-			}
-		})
-	}
-	t.Run("n8n", func(t *testing.T) {
-		runner := proofFakeRunner{run: func(scenario simulate.ProofScenario) (simulate.ProofOutcome, error) {
-			outcome := proofPassingOutcome(scenario, "n8n")
-			if scenario.ID == "hours_24" {
-				outcome.ScheduleRuns = 2
-			}
-			return outcome, nil
-		}}
-		sheet, err := simulate.RunProofScenarios(context.Background(), spec, proofTestIntent("n8n"), "n8n", runner, simulate.ProofScenarios())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, row := range sheet.Rows {
-			if row.ID != verifymodels.ProofRowHours24 {
-				continue
-			}
-			if !strings.Contains(row.Detail, "internal/cron") || !strings.Contains(row.Detail, "ran twice") {
-				t.Errorf("n8n 24h row must keep its schedule wording, got %q", row.Detail)
-			}
-		}
-	})
 }

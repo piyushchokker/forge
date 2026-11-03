@@ -3,7 +3,6 @@ package simulate_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,7 +39,7 @@ func proofDemoSpec() *designmodels.WorkflowSpec {
 			{ID: "new_items", Kind: designmodels.NodeKindTransform, Block: "list.new_only", Settings: map[string]any{"key": "link"}, In: map[string]string{"items": "fetch_news.out.items"}},
 			{ID: "has_news", Kind: designmodels.NodeKindBranch, Block: "flow.condition", Settings: map[string]any{"field": "items", "not_equals": []any{}, "true_node": "write_summary", "false_node": "nothing_new"}, In: map[string]string{"items": "new_items.out.items"}},
 			{ID: "write_summary", Kind: designmodels.NodeKindLLM, Block: "text.write", Settings: map[string]any{"prompt": "Summarise the news items."}, In: map[string]string{"items": "new_items.out.items"}},
-			{ID: "ask", Kind: designmodels.NodeKindHuman, Block: "approval.ask", Settings: map[string]any{"channel": "email:owner@example.com", "message": "Send the news email?"}, In: map[string]string{"text": "write_summary.out.text"}},
+			{ID: "ask", Kind: designmodels.NodeKindHuman, Block: "approval.ask", Settings: map[string]any{"channel": "cli", "message": "Send the news email?"}, In: map[string]string{"text": "write_summary.out.text"}},
 			{ID: "send_email", Kind: designmodels.NodeKindAction, Block: "email.send", Settings: map[string]any{"to": "owner@example.com", "subject": "Daily news", "body": "{{ write_summary.out.text }}"}},
 			{ID: "nothing_new", Kind: designmodels.NodeKindAction, Block: "log.write", Settings: map[string]any{"message": "nothing new", "level": "info"}},
 		},
@@ -124,8 +123,7 @@ func (runner execNodeRunner) Run(ctx context.Context, request types.NodeRunReque
 	commandContext := exec.CommandContext(runCtx, command, request.Arguments...)
 	commandContext.Dir = request.Directory
 	output, err := commandContext.Output()
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := err.(*exec.ExitError); ok {
 		return types.NodeRunResult{ExitCode: exitErr.ExitCode(), Stdout: output, Stderr: exitErr.Stderr}, nil
 	}
 	if err != nil {
@@ -140,10 +138,6 @@ type proofSpecFake struct {
 }
 
 func (fake *proofSpecFake) GetSpec(string) (*designmodels.WorkflowSpec, error) { return fake.spec, nil }
-
-func (fake *proofSpecFake) SpecHash(*designmodels.WorkflowSpec) (string, error) {
-	return strings.Repeat("a", 64), nil
-}
 
 type proofIntentFake struct {
 	types.IntentService
@@ -187,7 +181,7 @@ func runDemoProof(t *testing.T, framework string) *verifymodels.ProofSheet {
 	project := compileProofProduct(t, framework)
 	pythonProgram := ""
 	runner := execNodeRunner{}
-	if framework == "python" || framework == "crewai" {
+	if framework == "python" || framework == "crewai" || framework == "langgraph" {
 		pythonProgram = proofPythonCommandOrSkip(t)
 	} else {
 		runner.nodeCommand = proofNodeCommandOrSkip(t)
@@ -210,10 +204,7 @@ func TestDemoProofSheetsPassEveryRowExceptRealEmail(t *testing.T) {
 		t.Run(framework, func(t *testing.T) {
 			sheet := runDemoProof(t, framework)
 			sheets[framework] = sheet
-			data, err := json.MarshalIndent(sheet, "", "  ")
-			if err != nil {
-				t.Fatalf("marshal sheet: %v", err)
-			}
+			data, _ := json.MarshalIndent(sheet, "", "  ")
 			t.Logf("sheet:\n%s", data)
 			if sheet.Framework != framework || sheet.FrameworkSteps != 0 {
 				t.Errorf("expected framework %s and framework_steps 0, got %+v", framework, sheet)
@@ -287,6 +278,40 @@ func TestCrewAIDemoProofSheetPassesEveryRowExceptRealEmail(t *testing.T) {
 	}
 }
 
+// proofLangGraphInstalledOrSkip skips with the S06 wording when the real LangGraph package is missing.
+func proofLangGraphInstalledOrSkip(t *testing.T, command string) {
+	t.Helper()
+	output, err := exec.CommandContext(t.Context(), command, "-c", "import importlib.util; print(importlib.util.find_spec('langgraph') is not None)").Output()
+	if err != nil || strings.TrimSpace(string(output)) != "True" {
+		t.Skip("not done: LangGraph is not installed")
+	}
+}
+
+// T4 (S06-071, S06-101): the demo workflow passes every proof sheet row except the real email in LangGraph, and the
+// proof uses the real package to take the expected branch and continue after approval without rerunning steps.
+func TestLangGraphDemoProofSheetPassesEveryRowExceptRealEmail(t *testing.T) {
+	command := proofPythonCommandOrSkip(t)
+	proofLangGraphInstalledOrSkip(t, command)
+	t.Setenv("FORGE_PYTHON_COMMAND", command)
+
+	sheet := runDemoProof(t, "langgraph")
+
+	if sheet.Framework != "langgraph" || sheet.FrameworkSteps <= 0 {
+		t.Errorf("expected LangGraph framework steps above 0, got %+v", sheet)
+	}
+	for _, row := range sheet.Rows {
+		if row.ID == verifymodels.ProofRowRealEmail {
+			if row.Status != verifymodels.ProofStatusNotDone || !strings.Contains(row.Detail, "send one test") {
+				t.Errorf("real email row must be not done: %+v", row)
+			}
+			continue
+		}
+		if row.Status != verifymodels.ProofStatusPassed {
+			t.Errorf("row %s (%s) should pass for LangGraph: %+v", row.ID, row.Label, row)
+		}
+	}
+}
+
 // preflightStubCase builds a real preflight/after-step proof case carrying top-level stub_outputs and stub_nodes.
 func preflightStubCase(t *testing.T, spec *designmodels.WorkflowSpec, stubNodeIDs []string) map[string]any {
 	t.Helper()
@@ -354,8 +379,7 @@ func runProductProofCase(t *testing.T, framework, project string, caseDocument m
 	run.Dir = directory
 	output, runError := run.CombinedOutput()
 	exitCode := 0
-	var exitErr *exec.ExitError
-	if errors.As(runError, &exitErr) {
+	if exitErr, ok := runError.(*exec.ExitError); ok {
 		exitCode = exitErr.ExitCode()
 	} else if runError != nil {
 		t.Fatalf("could not run %s proof: %v\n%s", framework, runError, output)

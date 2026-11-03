@@ -89,8 +89,7 @@
         },
         "rubric": { "type": "string", "pattern": "^[^/]", "not": { "pattern": "\\.\\." } },
         "origin": { "enum": ["user", "forge"] },
-        "evidence": { "type": "string" },
-        "note": { "type": "boolean" }
+        "evidence": { "type": "string" }
       }
     },
     "budget": {

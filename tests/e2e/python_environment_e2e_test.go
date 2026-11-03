@@ -184,7 +184,6 @@ def LLM(**settings):
 		"mcp/client/__init__.py":            "",
 		"mcp/client/stdio.py":               "",
 		"openai-2.0.0.dist-info/METADATA":   "Metadata-Version: 2.1\nName: openai\nVersion: 2.0.0\n", // an AI step loads it late
-		"openai/__init__.py":                "",
 	} {
 		fullPath := filepath.Join(packages, path)
 		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
@@ -200,7 +199,6 @@ export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$packages"
 case "$1" in
 "--version") echo "Python 3.12.4" ;;
 "-m") hold="${0%/*}/../../`+pythonHoldInstallFile+`"
-case "$0" in *"/.forge/updates/"*) hold=/nonexistent ;; esac
 if [ -f "$hold" ]; then while [ -f "$hold" ]; do /bin/sleep 0.05; done; exit 1; fi
 /bin/rm -rf "$packages"; /bin/cp -R "`+packages+`" "$packages" ;;
 "-I") shift; "`+realPython+`" -S "$@" >/dev/null; exitCode=$?; echo "Python 3.12.4"; exit $exitCode ;;
@@ -209,7 +207,7 @@ esac`)
 	pythonFakeProgram(t, fakeBin, "python3.12", `if [ "$1" = "--version" ]; then echo "Python 3.12.4"; exit 0; fi
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
 for last in "$@"; do :; done
-/bin/rm -rf "$last"; /bin/mkdir -p "$last/bin" && /bin/cp "`+environmentPython+`" "$last/bin/python" && printf 'home = /usr/bin\nversion = 3.12.4\n' > "$last/pyvenv.cfg"; exit 0
+/bin/rm -rf "$last"; /bin/mkdir -p "$last/bin" && /bin/cp "`+environmentPython+`" "$last/bin/python"; exit 0
 fi
 exit 1`)
 	for name, target := range map[string]string{"python3": realPython, "node": nodeProgram} {
