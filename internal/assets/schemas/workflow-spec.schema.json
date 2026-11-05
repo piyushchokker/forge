@@ -376,15 +376,6 @@
         "settings": {
           "type": "object"
         },
-        "role": {
-          "type": "string"
-        },
-        "goal": {
-          "type": "string"
-        },
-        "backstory": {
-          "type": "string"
-        },
         "uses": {
           "type": "string"
         },

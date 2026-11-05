@@ -8,7 +8,6 @@ package app
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -947,7 +946,6 @@ func HelperModelName(loginModel string) string {
 const (
 	modelPricesPart       = "model prices"
 	eventRunIDPart        = "event run id"
-	n8nContainerPart      = "n8n container image"
 	intentSlotCatalogPart = "intent slot catalog"
 
 	typeScriptTemplatesPart = "typescript templates"
@@ -1171,9 +1169,7 @@ func addWaveFiveServices(application *App, builtRepositories RepositorySet) erro
 		return err
 	}
 	addEvalServices(application, builtRepositories, projectDirectory, forgeDirectory)
-	if err := addSimulationService(application, builtRepositories, projectDirectory, forgeDirectory); err != nil {
-		return err
-	}
+	addSimulationService(application, builtRepositories, projectDirectory, forgeDirectory)
 	return nil
 }
 
@@ -1261,12 +1257,10 @@ func addNodeTestServices(application *App) error {
 	application.TestGenerationService = testGenerationService
 	nodeTestFileRunner := build.NewNodeTestFileRunner(application.NodeRunner, application.ProjectFileStore,
 		build.DefaultNodeTestFileRunnerSettings())
-	pythonRunner := processadapters.NewNodeRunner(application.PythonConfig.Command, application.ProcessRunner, application.CurrentTime)
-	application.L1RunnerService = build.NewL1RunnerServiceWithPython(application.SpecService, nodeTestFileRunner,
-		pythonRunner, application.ProductEnvironmentService, build.DefaultL1RunnerSettings(), application.Logger)
-	application.EdgeTestService = build.NewEdgeTestServiceWithPython(application.SpecService, nodeTestFileRunner,
-		pythonRunner, application.ProductEnvironmentService, application.ProjectFileStore,
-		build.DefaultEdgeTestSettings(), application.Logger)
+	application.L1RunnerService = build.NewL1RunnerService(application.SpecService, nodeTestFileRunner,
+		build.DefaultL1RunnerSettings(), application.Logger)
+	application.EdgeTestService = build.NewEdgeTestService(application.SpecService, nodeTestFileRunner,
+		application.ProjectFileStore, build.DefaultEdgeTestSettings(), application.Logger)
 	return nil
 }
 
@@ -1286,23 +1280,11 @@ func addEvalServices(application *App, builtRepositories RepositorySet, projectD
 		application.JudgeAdapter, application.Logger, application.promptContext())
 }
 
-// addSimulationService builds the L3 simulation service (S44). The pinned n8n container image version comes from
-// versions.json; a missing version is a startup error, never a hardcoded fallback.
-func addSimulationService(application *App, builtRepositories RepositorySet, projectDirectory string, forgeDirectory string) error {
-	version, versionErr := shared.FrameworkVersionOf("n8n")
-	if versionErr != nil {
-		return sharederrors.NewErrBuildingApplication(n8nContainerPart, versionErr)
-	}
-	if strings.TrimSpace(version.Version) == "" {
-		return sharederrors.NewErrBuildingApplication(n8nContainerPart, sharederrors.NewErrFrameworkVersionMissing("n8n", nil))
-	}
-	n8nImage := processadapters.DescribeN8nImage(version.Version)
-	n8nContainer := processadapters.NewN8nContainerRunner(application.ProcessRunner, n8nImage)
+// addSimulationService builds the L3 simulation service (S44).
+func addSimulationService(application *App, builtRepositories RepositorySet, projectDirectory string, forgeDirectory string) {
 	proofService := simulate.NewProofService(types.ProofDependencies{
 		SpecService: application.SpecService, IntentService: application.IntentService,
 		NodeRunner: application.NodeRunner, ProductEnvironmentChecker: application.ProductEnvironmentService,
-		ProjectFileStore: application.ProjectFileStore,
-		N8nContainer:     n8nContainer,
 	}, types.ProofSettings{ProjectDirectory: projectDirectory}, application.Logger, application.CurrentTime)
 	application.SimulationService = simulate.NewSimulationService(types.SimulationDependencies{
 		PhaseService: application.PhaseService, SpecService: application.SpecService,
@@ -1312,12 +1294,8 @@ func addSimulationService(application *App, builtRepositories RepositorySet, pro
 		FrameworkChangeService:    application.FrameworkChangeService,
 		ProductEnvironmentChecker: application.ProductEnvironmentService,
 		ProofService:              proofService,
-		ProjectFileStore:          application.ProjectFileStore,
-		N8nContainer:              n8nContainer,
 	}, types.SimulationSettings{ProjectDirectory: projectDirectory, StateDirectory: forgeDirectory,
-		RandomSource: rand.Reader, NodeCommand: application.NodeConfig.Command,
-		FallbackPythonProgram: application.PythonConfig.ForcedCommand}, application.Logger, application.CurrentTime)
-	return nil
+		RandomSource: rand.Reader, NodeCommand: application.NodeConfig.Command}, application.Logger, application.CurrentTime)
 }
 
 // addWaveSixServices builds the wave 6 services (S46-S52). Build needs S45's test services.
@@ -1837,8 +1815,7 @@ func forgeExecutablePath() string {
 func addUpdateService(application *App, builtRepositories RepositorySet, forgeFileStore types.FileStore,
 	forgeDirectory string) error {
 	application.CandidateServicesFactory = CandidateServicesFactory{
-		LiveConfig: application.Config, forgeDirectory: forgeDirectory, liveProjectDirectory: application.AbsoluteProjectDirectory,
-		logger: application.Logger,
+		LiveConfig: application.Config, forgeDirectory: forgeDirectory, logger: application.Logger,
 		SharedAdapters: types.AgentAdapters{ProcessRunner: application.ProcessRunner, CoreAdapter: application.CoreAdapter,
 			JudgeAdapter: application.JudgeAdapter, LoginService: application.LoginService,
 			CredentialsDirectory: application.CredentialsDirectory, ForgeIndexService: application.ForgeIndexService,
@@ -1879,74 +1856,11 @@ func NewUpdateDependencies(application *App, builtRepositories RepositorySet,
 
 // CandidateServicesFactory builds the services of one update workspace (S63 CandidateServicesFactory).
 type CandidateServicesFactory struct {
-	LiveConfig           types.Config
-	forgeDirectory       string // absolute FORGE_DIR of the live App
-	liveProjectDirectory string // absolute project folder of the live App
-	logger               *slog.Logger
-	SharedAdapters       types.AgentAdapters
-	PhaseRuns            types.PhaseRunReporter // the live App's: a command that ends also ends the candidate's phases
-}
-
-// workspaceFolderIn joins a Forge-relative workspace folder to the Forge folder, also when it uses Windows separators.
-func workspaceFolderIn(forgeDirectory string, relativeFolder string) string {
-	normalized := strings.ReplaceAll(relativeFolder, "\\", "/")
-	return filepath.Join(forgeDirectory, filepath.FromSlash(normalized))
-}
-
-// candidateWorkspaceFolderOf swaps the baseline segment of a workspace folder for candidate.
-func candidateWorkspaceFolderOf(relativeFolder string) string {
-	normalized := strings.ReplaceAll(relativeFolder, "\\", "/")
-	parts := strings.Split(normalized, "/")
-	for index := len(parts) - 1; index >= 0; index-- {
-		if parts[index] == "baseline" {
-			parts[index] = "candidate"
-			break
-		}
-	}
-	return strings.Join(parts, "/")
-}
-
-// linkBaselineEnvironments links the live project's Python environments into the baseline workspace. The baseline
-// runs the old product code with the environment that already belongs to this computer; environments are never copied.
-func (factory CandidateServicesFactory) linkBaselineEnvironments(workspace monitormodels.UpdateWorkspace) error {
-	if workspace.Name != "baseline" || factory.liveProjectDirectory == "" {
-		return nil
-	}
-	workspaceProjectDirectory := workspaceFolderIn(factory.forgeDirectory, workspace.ProjectDirectory)
-	exportsDirectory := filepath.Join(factory.liveProjectDirectory, "exports")
-	entries, err := os.ReadDir(exportsDirectory)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	candidateProjectDirectory := workspaceFolderIn(factory.forgeDirectory, candidateWorkspaceFolderOf(workspace.ProjectDirectory))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		sourceEnvironment := filepath.Join(exportsDirectory, entry.Name(), ".venv")
-		if _, statErr := os.Stat(sourceEnvironment); statErr != nil {
-			sourceEnvironment = filepath.Join(candidateProjectDirectory, "exports", entry.Name(), ".venv")
-			if _, candidateErr := os.Stat(sourceEnvironment); candidateErr != nil {
-				continue
-			}
-		}
-		targetEnvironment := filepath.Join(workspaceProjectDirectory, "exports", entry.Name(), ".venv")
-		if _, statErr := os.Lstat(targetEnvironment); statErr == nil {
-			continue
-		} else if !errors.Is(statErr, os.ErrNotExist) {
-			return statErr
-		}
-		if err := os.MkdirAll(filepath.Dir(targetEnvironment), 0o755); err != nil {
-			return err
-		}
-		if err := os.Symlink(sourceEnvironment, targetEnvironment); err != nil {
-			return err
-		}
-	}
-	return nil
+	LiveConfig     types.Config
+	forgeDirectory string // absolute FORGE_DIR of the live App
+	logger         *slog.Logger
+	SharedAdapters types.AgentAdapters
+	PhaseRuns      types.PhaseRunReporter // the live App's: a command that ends also ends the candidate's phases
 }
 
 // OpenWorkspace builds a candidate App over the workspace folders and returns the services S63 uses. Folders
@@ -1957,13 +1871,10 @@ func (factory CandidateServicesFactory) OpenWorkspace(workspace monitormodels.Up
 		return types.CandidateServices{}, err
 	}
 	candidateConfig := factory.LiveConfig
-	candidateConfig.ForgeDirectory = workspaceFolderIn(factory.forgeDirectory, workspace.ForgeDirectory)
-	candidateConfig.ProjectDirectory = workspaceFolderIn(factory.forgeDirectory, workspace.ProjectDirectory)
+	candidateConfig.ForgeDirectory = filepath.Join(factory.forgeDirectory, workspace.ForgeDirectory)
+	candidateConfig.ProjectDirectory = filepath.Join(factory.forgeDirectory, workspace.ProjectDirectory)
 	candidateForgeStore := storage.NewLocalFileStore(candidateConfig.ForgeDirectory)
 	candidateProjectStore := storage.NewLocalFileStore(candidateConfig.ProjectDirectory)
-	if err := factory.linkBaselineEnvironments(workspace); err != nil {
-		return types.CandidateServices{}, sharederrors.NewErrBuildingApplication("baseline python environment", err)
-	}
 	candidateApplication, err := NewApplication(candidateConfig, candidateForgeStore, candidateProjectStore,
 		factory.logger, &factory.SharedAdapters, currentTime)
 	if err != nil {

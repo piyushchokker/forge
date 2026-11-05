@@ -82,8 +82,7 @@
       "parameters": {
         "jsCode": "// Forge: write the check logic of node \"guard\" here (see spec.yaml).\nconst forgeRules = [\"no_duplicate_last_30d\",\"links_resolve_200\",\"banned_terms\"];\nthrow new Error(\"Forge: node guard is not implemented in n8n yet\");"
       },
-      "notes": "write the check logic in the Code node; it throws until you do\non failure the spec says: route(approve)",
-      "onError": "continueErrorOutput"
+      "notes": "write the check logic in the Code node; it throws until you do\non failure the spec says: route(approve)"
     },
     {
       "id": "c20c4103-4879-8562-149b-6e9d11469d4b",
@@ -115,9 +114,7 @@
           "name": "forge x"
         }
       },
-      "notes": "choose the create_post operation of x in n8n\nidempotency key not enforced: n8n does not de-duplicate, so a retried execution can repeat this write\nretry policy carried over: retryOnFail and maxTries are set on the node\nrate limit research://claims/C7 not enforced by n8n\ndata egress list not enforced by n8n: api.x.com",
-      "retryOnFail": true,
-      "maxTries": 3
+      "notes": "choose the create_post operation of x in n8n\nidempotency key not enforced: n8n does not de-duplicate, so a retried execution can repeat this write\nretry policy not carried over: set Retry On Fail in the node settings\nrate limit research://claims/C7 not enforced by n8n\ndata egress list not enforced by n8n: api.x.com"
     },
     {
       "id": "f6304ca3-1bcc-3c6f-068f-6d09e0dffb1c",
@@ -132,9 +129,7 @@
         "method": "POST",
         "url": ""
       },
-      "notes": "set the URL and authentication for google-sheets/update_row in n8n\nidempotency key not enforced: n8n does not de-duplicate, so a retried execution can repeat this write\nretry policy carried over: retryOnFail and maxTries are set on the node\ndata egress list not enforced by n8n: sheets.googleapis.com",
-      "retryOnFail": true,
-      "maxTries": 3
+      "notes": "set the URL and authentication for google-sheets/update_row in n8n\nidempotency key not enforced: n8n does not de-duplicate, so a retried execution can repeat this write\nretry policy not carried over: set Retry On Fail in the node settings\ndata egress list not enforced by n8n: sheets.googleapis.com"
     }
   ],
   "connections": {
@@ -184,13 +179,6 @@
     },
     "guard": {
       "main": [
-        [
-          {
-            "node": "approve",
-            "type": "main",
-            "index": 0
-          }
-        ],
         [
           {
             "node": "approve",

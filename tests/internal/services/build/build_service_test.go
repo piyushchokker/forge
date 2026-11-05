@@ -234,8 +234,6 @@ type buildServiceFakeCompileService struct {
 	memoryStore    *storage.MemoryFileStore
 	specHash       string
 	warnings       []string      // the warnings the fake compile result carries
-	builtNotRun    bool          // the fake compile result says the product was built but not run
-	notRunReason   string        // why the fake product was not run
 	errorsByCall   map[int]error // 1-based call number → error
 	calls          int
 	targetNames    []string
@@ -261,7 +259,6 @@ func (service *buildServiceFakeCompileService) Compile(ctx context.Context, targ
 		Target: buildmodels.CompileTargetTypeScript, OutDirectory: buildServiceTestProjectDirectory,
 		TemplatedFiles: 48, LLMFiles: 3, LLMOwnedFiles: []string{}, KeptFiles: []string{},
 		SpecHash: service.specHash, SpecID: service.spec.ID, NodeCount: len(service.spec.Nodes), Checked: true, Warnings: service.warnings,
-		BuiltNotRun: service.builtNotRun, NotRunReason: service.notRunReason,
 	}, nil
 }
 
@@ -380,7 +377,7 @@ func (core *buildServiceFakeCoreAdapter) Run(ctx context.Context, request types.
 	if ctx.Err() != nil {
 		return types.AgentRunResult{}, ctx.Err()
 	}
-	answer := core.nextAnswer(nodeID, request)
+	answer := core.nextAnswer(nodeID)
 	if answer.cancelFirst && core.cancel != nil {
 		core.cancel()
 	}
@@ -394,41 +391,19 @@ func (core *buildServiceFakeCoreAdapter) Run(ctx context.Context, request types.
 	return result, answer.err
 }
 
-// nextAnswer pops the node's next scripted answer, or returns a valid one in the language the request asks for.
-func (core *buildServiceFakeCoreAdapter) nextAnswer(nodeID string, request types.AgentRunRequest) buildServiceCoreAnswer {
+// nextAnswer pops the node's next scripted answer, or returns a valid one.
+func (core *buildServiceFakeCoreAdapter) nextAnswer(nodeID string) buildServiceCoreAnswer {
 	queue := core.answersByNode[nodeID]
 	if len(queue) > 0 {
 		core.answersByNode[nodeID] = queue[1:]
 		return queue[0]
 	}
-	answer := buildServiceValidAnswer(core.t, nodeID, core.kindsByNode[nodeID])
-	if string(request.OutputSchemaJSON) == string(assets.PythonBodySchemaJSON) {
-		answer = buildServiceValidPythonAnswer(core.t, nodeID, core.kindsByNode[nodeID])
-	}
 	return buildServiceCoreAnswer{
-		structuredOutput: answer,
+		structuredOutput: buildServiceValidAnswer(core.t, nodeID, core.kindsByNode[nodeID]),
 		stopReason:       coreadapters.StopReasonCompleted,
 		costUSD:          core.defaultCosts[nodeID],
 		costSource:       core.costSource,
 	}
-}
-
-// buildServiceValidPythonAnswer is a valid python_body answer for a node of the given kind.
-func buildServiceValidPythonAnswer(t *testing.T, nodeID string, kind string) json.RawMessage {
-	t.Helper()
-	body := "def body(inputs, context):\n    return inputs\n"
-	if kind == designmodels.NodeKindLLM {
-		body = "def build_prompt(prompt_text, inputs):\n    return prompt_text\n"
-	}
-	promptText := ""
-	if kind == designmodels.NodeKindLLM {
-		promptText = buildServiceValidPrompt
-	}
-	encoded, err := json.Marshal(map[string]string{"node_id": nodeID, "body_py": body, "prompt_md": promptText, "notes": ""})
-	if err != nil {
-		t.Fatalf("could not encode the python answer: %v", err)
-	}
-	return encoded
 }
 
 // Fork is not used by the build.
@@ -446,6 +421,10 @@ func buildServiceNodeIDOfRequest(request types.AgentRunRequest) string {
 		if strings.HasPrefix(path, "exports/") && strings.Contains(path, "/nodes/") && strings.HasSuffix(path, "_body.py") {
 			afterNodes := strings.SplitN(path, "/nodes/", 2)[1]
 			return strings.TrimSuffix(afterNodes, "_body.py")
+		}
+		if strings.HasPrefix(path, "exports/") && strings.Contains(path, "/src/nodes/") && strings.HasSuffix(path, "/body.ts") {
+			afterNodes := strings.SplitN(path, "/src/nodes/", 2)[1]
+			return strings.TrimSuffix(afterNodes, "/body.ts")
 		}
 	}
 	return "?"
@@ -518,7 +497,7 @@ func newBuildServiceFixture(t *testing.T, spec *designmodels.WorkflowSpec) *buil
 	}
 	builderProfile := testutil.TestAgentProfile(sharedmodels.ProfileBuilder, sharedmodels.ProfileModeBuild,
 		[]string{"Read", "Glob", "Grep", "Write", "Edit"},
-		[]string{"src/nodes/*/body.ts", "prompts/**", "exports/*/nodes/*_body.py", "exports/*/prompts/*.md"}, []string{".forge/judge/**"})
+		[]string{"src/nodes/*/body.ts", "prompts/**", "exports/*/src/nodes/*/body.ts", "exports/*/nodes/*_body.py", "exports/*/prompts/*.md"}, []string{".forge/judge/**"})
 	builderProfile.MaxTurns = 60
 	builderProfile.TokenBudget = 300000
 	return &buildServiceFixture{
