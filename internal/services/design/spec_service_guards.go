@@ -143,10 +143,11 @@ var (
 		designmodels.NodeKindTransform, designmodels.NodeKindCheck, designmodels.NodeKindBranch, designmodels.NodeKindMap,
 		designmodels.NodeKindWait, designmodels.NodeKindHuman, designmodels.NodeKindStore,
 	}
-	knownNodeEffects  = []string{designmodels.NodeEffectNone, designmodels.NodeEffectRead, designmodels.NodeEffectWrite, designmodels.NodeEffectExternalWrite}
-	knownReplayValues = []string{designmodels.NodeReplaySafe, designmodels.NodeReplayUnsafe}
-	knownBackoffs     = []string{designmodels.RetryBackoffExponential, designmodels.RetryBackoffFixed, designmodels.RetryBackoffNone}
-	knownSchemaTypes  = []string{"object", shared.SchemaTypeArray, "string", "number", "integer", "boolean", "null"}
+	knownNodeEffects   = []string{designmodels.NodeEffectNone, designmodels.NodeEffectRead, designmodels.NodeEffectWrite, designmodels.NodeEffectExternalWrite}
+	knownReplayValues  = []string{designmodels.NodeReplaySafe, designmodels.NodeReplayUnsafe}
+	knownBackoffs      = []string{designmodels.RetryBackoffExponential, designmodels.RetryBackoffFixed, designmodels.RetryBackoffNone}
+	knownSchemaTypes   = []string{"object", shared.SchemaTypeArray, "string", "number", "integer", "boolean", "null"}
+	knownHumanPolicies = []string{designmodels.HumanGatePolicyEveryRun, designmodels.HumanGatePolicyFirstRuns}
 )
 
 // The rule messages that have no placeholder.
@@ -512,25 +513,56 @@ func checkNodeEffects(nodePath string, node designmodels.SpecNode) []designmodel
 
 // checkNodeRequiredFields reports one problem per field the node's kind needs and lacks (W17–W19).
 func checkNodeRequiredFields(nodePath string, node designmodels.SpecNode) []designmodels.SpecValidationProblem {
-	problems := []designmodels.SpecValidationProblem{}
 	switch node.Kind {
 	case designmodels.NodeKindAction:
-		if isBlankSpecText(node.Uses) {
-			problems = append(problems, specProblem(nodePath+".uses", ruleMessageActionNeedsUses))
-		}
+		return checkActionRequiredFields(nodePath, node)
 	case designmodels.NodeKindLLM:
-		problems = append(problems, checkLLMRequiredFields(nodePath, node)...)
+		return checkLLMRequiredFields(nodePath, node)
 	case designmodels.NodeKindAgent:
-		problems = append(problems, checkAgentRequiredFields(nodePath, node)...)
+		return checkAgentRequiredFields(nodePath, node)
 	case designmodels.NodeKindCheck:
-		if len(node.Rules) == 0 {
-			problems = append(problems, specProblem(nodePath+".rules", ruleMessageCheckNeedsRules))
-		}
+		return checkCheckRequiredFields(nodePath, node)
 	case designmodels.NodeKindHuman:
-		if node.Human == nil || isBlankSpecText(node.Human.Channel) {
-			problems = append(problems, specProblem(nodePath+".human.channel", ruleMessageHumanNeedsChannel))
-		}
+		return checkHumanRequiredFields(nodePath, node)
 	}
+	return []designmodels.SpecValidationProblem{}
+}
+
+// checkActionRequiredFields reports an action node without a uses block.
+func checkActionRequiredFields(nodePath string, node designmodels.SpecNode) []designmodels.SpecValidationProblem {
+	if isBlankSpecText(node.Uses) {
+		return []designmodels.SpecValidationProblem{specProblem(nodePath+".uses", ruleMessageActionNeedsUses)}
+	}
+	return nil
+}
+
+// checkCheckRequiredFields reports a check node without rules.
+func checkCheckRequiredFields(nodePath string, node designmodels.SpecNode) []designmodels.SpecValidationProblem {
+	if len(node.Rules) == 0 {
+		return []designmodels.SpecValidationProblem{specProblem(nodePath+".rules", ruleMessageCheckNeedsRules)}
+	}
+	return nil
+}
+
+// checkHumanRequiredFields reports a missing channel and invalid gate policy or shows.
+func checkHumanRequiredFields(nodePath string, node designmodels.SpecNode) []designmodels.SpecValidationProblem {
+	problems := []designmodels.SpecValidationProblem{}
+	if node.Human == nil || isBlankSpecText(node.Human.Channel) {
+		problems = append(problems, specProblem(nodePath+".human.channel", ruleMessageHumanNeedsChannel))
+	}
+	if node.Human != nil {
+		problems = append(problems, checkHumanGatePolicyAndShows(nodePath, node.Human)...)
+	}
+	return problems
+}
+
+// checkHumanGatePolicyAndShows checks that a human gate policy is known and shows has no blank entry.
+func checkHumanGatePolicyAndShows(nodePath string, human *designmodels.HumanGate) []designmodels.SpecValidationProblem {
+	problems := []designmodels.SpecValidationProblem{}
+	if human.Policy != "" && !shared.IsOneOf(human.Policy, knownHumanPolicies) {
+		problems = append(problems, specProblem(nodePath+".human.policy", "policy must be every_run or first_runs"))
+	}
+	problems = append(problems, checkListEntries(nodePath+".human.shows", human.Shows)...)
 	return problems
 }
 

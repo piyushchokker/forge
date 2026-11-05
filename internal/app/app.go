@@ -8,6 +8,7 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -784,7 +785,13 @@ func NewLintRules(costService types.CostService, secretScanner types.SecretScann
 		lintrules.NewTraceabilityRule(),                // L0-07 (S23)
 		lintrules.NewCostBudgetRule(costService),       // L0-08 (S22)
 		lintrules.NewDataEgressRule(),                  // L0-09 (S23)
+		lintrules.NewConcreteSourceRule(),              // L0-10 (feature 012, slice 25)
 		lintrules.NewTargetSupportedRule(),             // L0-11 (feature 012, slice 16)
+		lintrules.NewApprovalPayloadRule(),             // L0-12 (feature 012, slice 25)
+		lintrules.NewFailureRouteRule(),                // L0-13 (feature 012, slice 25)
+		lintrules.NewTestDataRule(),                    // L0-14 (feature 012, slice 25)
+		lintrules.NewTriggerOutputRule(),               // L0-15 (feature 012, slice 25)
+		lintrules.NewTruthfulEffectsRule(),             // L0-16 (feature 012, slice 25)
 		lintrules.NewCanBeBuiltRule(buildChecker),      // L0-17 (feature 012)
 		lintrules.NewFieldFormatsRule(),                // L0-18 (S07 step 4)
 	}
@@ -940,6 +947,7 @@ func HelperModelName(loginModel string) string {
 const (
 	modelPricesPart       = "model prices"
 	eventRunIDPart        = "event run id"
+	n8nContainerPart      = "n8n container image"
 	intentSlotCatalogPart = "intent slot catalog"
 
 	typeScriptTemplatesPart = "typescript templates"
@@ -1163,7 +1171,9 @@ func addWaveFiveServices(application *App, builtRepositories RepositorySet) erro
 		return err
 	}
 	addEvalServices(application, builtRepositories, projectDirectory, forgeDirectory)
-	addSimulationService(application, builtRepositories, projectDirectory, forgeDirectory)
+	if err := addSimulationService(application, builtRepositories, projectDirectory, forgeDirectory); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -1228,6 +1238,7 @@ func newDesignDependencies(application *App, builtRepositories RepositorySet,
 		ProfileService: application.ProfileService, CoreAdapter: application.CoreAdapter,
 		EventSink: application.EventLogService, SpecLintService: specLintService,
 		LintRules:         NewLintRules(application.CostService, application.SecretScanner, application.SpecBuildChecker), // same rules, same order
+		SpecBuildChecker:  application.SpecBuildChecker,
 		SpecReviewService: application.SpecReviewService, CostService: application.CostService,
 		DesignScoringService: application.DesignScoringService, WorkingDirectory: application.AbsoluteProjectDirectory,
 		Logger: application.Logger, Clock: application.CurrentTime, RandomSource: rand.Reader,
@@ -1275,11 +1286,23 @@ func addEvalServices(application *App, builtRepositories RepositorySet, projectD
 		application.JudgeAdapter, application.Logger, application.promptContext())
 }
 
-// addSimulationService builds the L3 simulation service (S44).
-func addSimulationService(application *App, builtRepositories RepositorySet, projectDirectory string, forgeDirectory string) {
+// addSimulationService builds the L3 simulation service (S44). The pinned n8n container image version comes from
+// versions.json; a missing version is a startup error, never a hardcoded fallback.
+func addSimulationService(application *App, builtRepositories RepositorySet, projectDirectory string, forgeDirectory string) error {
+	version, versionErr := shared.FrameworkVersionOf("n8n")
+	if versionErr != nil {
+		return sharederrors.NewErrBuildingApplication(n8nContainerPart, versionErr)
+	}
+	if strings.TrimSpace(version.Version) == "" {
+		return sharederrors.NewErrBuildingApplication(n8nContainerPart, sharederrors.NewErrFrameworkVersionMissing("n8n", nil))
+	}
+	n8nImage := processadapters.DescribeN8nImage(version.Version)
+	n8nContainer := processadapters.NewN8nContainerRunner(application.ProcessRunner, n8nImage)
 	proofService := simulate.NewProofService(types.ProofDependencies{
 		SpecService: application.SpecService, IntentService: application.IntentService,
 		NodeRunner: application.NodeRunner, ProductEnvironmentChecker: application.ProductEnvironmentService,
+		ProjectFileStore: application.ProjectFileStore,
+		N8nContainer:     n8nContainer,
 	}, types.ProofSettings{ProjectDirectory: projectDirectory}, application.Logger, application.CurrentTime)
 	application.SimulationService = simulate.NewSimulationService(types.SimulationDependencies{
 		PhaseService: application.PhaseService, SpecService: application.SpecService,
@@ -1289,9 +1312,12 @@ func addSimulationService(application *App, builtRepositories RepositorySet, pro
 		FrameworkChangeService:    application.FrameworkChangeService,
 		ProductEnvironmentChecker: application.ProductEnvironmentService,
 		ProofService:              proofService,
+		ProjectFileStore:          application.ProjectFileStore,
+		N8nContainer:              n8nContainer,
 	}, types.SimulationSettings{ProjectDirectory: projectDirectory, StateDirectory: forgeDirectory,
 		RandomSource: rand.Reader, NodeCommand: application.NodeConfig.Command,
 		FallbackPythonProgram: application.PythonConfig.ForcedCommand}, application.Logger, application.CurrentTime)
+	return nil
 }
 
 // addWaveSixServices builds the wave 6 services (S46-S52). Build needs S45's test services.
@@ -1861,19 +1887,41 @@ type CandidateServicesFactory struct {
 	PhaseRuns            types.PhaseRunReporter // the live App's: a command that ends also ends the candidate's phases
 }
 
+// workspaceFolderIn joins a Forge-relative workspace folder to the Forge folder, also when it uses Windows separators.
+func workspaceFolderIn(forgeDirectory string, relativeFolder string) string {
+	normalized := strings.ReplaceAll(relativeFolder, "\\", "/")
+	return filepath.Join(forgeDirectory, filepath.FromSlash(normalized))
+}
+
+// candidateWorkspaceFolderOf swaps the baseline segment of a workspace folder for candidate.
+func candidateWorkspaceFolderOf(relativeFolder string) string {
+	normalized := strings.ReplaceAll(relativeFolder, "\\", "/")
+	parts := strings.Split(normalized, "/")
+	for index := len(parts) - 1; index >= 0; index-- {
+		if parts[index] == "baseline" {
+			parts[index] = "candidate"
+			break
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // linkBaselineEnvironments links the live project's Python environments into the baseline workspace. The baseline
 // runs the old product code with the environment that already belongs to this computer; environments are never copied.
-func (factory CandidateServicesFactory) linkBaselineEnvironments(workspace monitormodels.UpdateWorkspace) {
+func (factory CandidateServicesFactory) linkBaselineEnvironments(workspace monitormodels.UpdateWorkspace) error {
 	if workspace.Name != "baseline" || factory.liveProjectDirectory == "" {
-		return
+		return nil
 	}
-	workspaceProjectDirectory := filepath.Join(factory.forgeDirectory, workspace.ProjectDirectory)
+	workspaceProjectDirectory := workspaceFolderIn(factory.forgeDirectory, workspace.ProjectDirectory)
 	exportsDirectory := filepath.Join(factory.liveProjectDirectory, "exports")
 	entries, err := os.ReadDir(exportsDirectory)
-	if err != nil {
-		return
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	candidateProjectDirectory := filepath.Join(factory.forgeDirectory, strings.Replace(workspace.ProjectDirectory, "/baseline/", "/candidate/", 1))
+	if err != nil {
+		return err
+	}
+	candidateProjectDirectory := workspaceFolderIn(factory.forgeDirectory, candidateWorkspaceFolderOf(workspace.ProjectDirectory))
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -1888,12 +1936,17 @@ func (factory CandidateServicesFactory) linkBaselineEnvironments(workspace monit
 		targetEnvironment := filepath.Join(workspaceProjectDirectory, "exports", entry.Name(), ".venv")
 		if _, statErr := os.Lstat(targetEnvironment); statErr == nil {
 			continue
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return statErr
 		}
 		if err := os.MkdirAll(filepath.Dir(targetEnvironment), 0o755); err != nil {
-			continue
+			return err
 		}
-		_ = os.Symlink(sourceEnvironment, targetEnvironment)
+		if err := os.Symlink(sourceEnvironment, targetEnvironment); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // OpenWorkspace builds a candidate App over the workspace folders and returns the services S63 uses. Folders
@@ -1904,11 +1957,13 @@ func (factory CandidateServicesFactory) OpenWorkspace(workspace monitormodels.Up
 		return types.CandidateServices{}, err
 	}
 	candidateConfig := factory.LiveConfig
-	candidateConfig.ForgeDirectory = filepath.Join(factory.forgeDirectory, workspace.ForgeDirectory)
-	candidateConfig.ProjectDirectory = filepath.Join(factory.forgeDirectory, workspace.ProjectDirectory)
+	candidateConfig.ForgeDirectory = workspaceFolderIn(factory.forgeDirectory, workspace.ForgeDirectory)
+	candidateConfig.ProjectDirectory = workspaceFolderIn(factory.forgeDirectory, workspace.ProjectDirectory)
 	candidateForgeStore := storage.NewLocalFileStore(candidateConfig.ForgeDirectory)
 	candidateProjectStore := storage.NewLocalFileStore(candidateConfig.ProjectDirectory)
-	factory.linkBaselineEnvironments(workspace)
+	if err := factory.linkBaselineEnvironments(workspace); err != nil {
+		return types.CandidateServices{}, sharederrors.NewErrBuildingApplication("baseline python environment", err)
+	}
 	candidateApplication, err := NewApplication(candidateConfig, candidateForgeStore, candidateProjectStore,
 		factory.logger, &factory.SharedAdapters, currentTime)
 	if err != nil {

@@ -68,11 +68,16 @@ func proofPassingOutcome(scenario simulate.ProofScenario, framework string) simu
 		outcome.Status = "failed"
 		outcome.Runs = []simulate.ProofRunOutcome{rejected}
 	case "hours_24":
-		runs := make([]simulate.ProofRunOutcome, 24)
+		count := 24
+		if framework == "n8n" {
+			count = 2
+		}
+		runs := make([]simulate.ProofRunOutcome, count)
 		for index := range runs {
 			runs[index] = run
 		}
 		outcome.Runs = runs
+		outcome.ScheduleRuns = scenario.ScheduleRuns
 	}
 	if framework == "langgraph" {
 		outcome.GraphNodes = []string{"start", "fetch_news"}
@@ -282,6 +287,64 @@ func TestCrewAIProofNeedsExpectedAgentsAndUsedTokens(t *testing.T) {
 				outcome.Tokens = testCase.outcome.Tokens
 				for index := range outcome.Runs {
 					outcome.Runs[index].NodesRun = 4
+				}
+				return outcome, nil
+			}}
+			sheet, err := simulate.RunProofScenarios(context.Background(), spec, proofTestIntent("crewai"), "crewai", runner, scenarios)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row verifymodels.ProofRow
+			for _, candidate := range sheet.Rows {
+				if candidate.ID == verifymodels.ProofRowFullRun {
+					row = candidate
+				}
+			}
+			if testCase.wantFail {
+				if row.Status != verifymodels.ProofStatusFailed || !strings.Contains(row.Detail, testCase.wantDetail) {
+					t.Errorf("row = %+v, want failed with %q", row, testCase.wantDetail)
+				}
+			} else if row.Status != verifymodels.ProofStatusPassed {
+				t.Errorf("row = %+v, want passed", row)
+			}
+		})
+	}
+}
+
+// M5: on a branched spec the full-run expected agents are only the AI steps on the branch that really ran.
+func TestCrewAIProofOnABranchedSpecExpectsOnlyAgentsThatRan(t *testing.T) {
+	spec := proofTestSpec()
+	spec.Nodes = append(spec.Nodes,
+		designmodels.SpecNode{ID: "route", Kind: designmodels.NodeKindBranch},
+		designmodels.SpecNode{ID: "write_yes", Kind: designmodels.NodeKindLLM, Block: "text.write", Role: "News editor"},
+		designmodels.SpecNode{ID: "write_no", Kind: designmodels.NodeKindLLM, Block: "text.write", Role: "Skipped editor"})
+	scenarios := []simulate.ProofScenario{}
+	for _, scenario := range simulate.ProofScenarios() {
+		if scenario.ID == "full_run" {
+			scenarios = append(scenarios, scenario)
+		}
+	}
+	for _, testCase := range []struct {
+		name       string
+		agents     []string
+		wantFail   bool
+		wantDetail string
+	}{
+		{"agent on the taken branch ran", []string{"News editor"}, false, ""},
+		{"agent on the taken branch did not run", []string{}, true, "expected agents did not run"},
+		{"only the skipped branch agent ran", []string{"Skipped editor"}, true, "expected agents did not run"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			runner := proofFakeRunner{run: func(scenario simulate.ProofScenario) (simulate.ProofOutcome, error) {
+				outcome := proofPassingOutcome(scenario, "crewai")
+				outcome.FrameworkSteps = 1
+				outcome.Tokens = 42
+				outcome.Agents = testCase.agents
+				outcome.Runs[0].NodesRun = len(spec.Nodes) - 1
+				outcome.Runs[0].NodesSkipped = 1
+				outcome.Runs[0].Outputs = map[string]any{
+					"fetch_news": map[string]any{"title": simulate.ProofSampleNewsTitle},
+					"write_yes":  map[string]any{"text": "written"},
 				}
 				return outcome, nil
 			}}
@@ -570,4 +633,58 @@ func TestProofNotDoneWithAnEmptyErrorTextHasNoTrailingColon(t *testing.T) {
 			t.Errorf("row %s has trailing punctuation in %q", row.ID, row.Detail)
 		}
 	}
+}
+
+// F6 (slice 19 review): only n8n gets the schedule wording; TypeScript/Python with two fires in 24h keep the plain detail.
+func TestProof24HoursUsesN8nWordingOnlyForN8n(t *testing.T) {
+	spec := proofTestSpec()
+	spec.Trigger.Cron = "0 0,12 * * *"
+	for _, framework := range []string{"typescript", "python"} {
+		t.Run(framework, func(t *testing.T) {
+			runner := proofFakeRunner{run: func(scenario simulate.ProofScenario) (simulate.ProofOutcome, error) {
+				outcome := proofPassingOutcome(scenario, framework)
+				if scenario.ID == "hours_24" {
+					outcome.Runs = outcome.Runs[:2]
+				}
+				return outcome, nil
+			}}
+			sheet, err := simulate.RunProofScenarios(context.Background(), spec, proofTestIntent(framework), framework, runner, simulate.ProofScenarios())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var detail string
+			for _, row := range sheet.Rows {
+				if row.ID == verifymodels.ProofRowHours24 {
+					detail = row.Detail
+				}
+			}
+			if strings.Contains(detail, "internal/cron") || strings.Contains(detail, "twice") {
+				t.Errorf("%s 24h row must not use n8n schedule wording, got %q", framework, detail)
+			}
+			if !strings.Contains(detail, "2 of 2") {
+				t.Errorf("%s 24h row should report 2 of 2, got %q", framework, detail)
+			}
+		})
+	}
+	t.Run("n8n", func(t *testing.T) {
+		runner := proofFakeRunner{run: func(scenario simulate.ProofScenario) (simulate.ProofOutcome, error) {
+			outcome := proofPassingOutcome(scenario, "n8n")
+			if scenario.ID == "hours_24" {
+				outcome.ScheduleRuns = 2
+			}
+			return outcome, nil
+		}}
+		sheet, err := simulate.RunProofScenarios(context.Background(), spec, proofTestIntent("n8n"), "n8n", runner, simulate.ProofScenarios())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range sheet.Rows {
+			if row.ID != verifymodels.ProofRowHours24 {
+				continue
+			}
+			if !strings.Contains(row.Detail, "internal/cron") || !strings.Contains(row.Detail, "ran twice") {
+				t.Errorf("n8n 24h row must keep its schedule wording, got %q", row.Detail)
+			}
+		}
+	})
 }

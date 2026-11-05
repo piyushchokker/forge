@@ -31,7 +31,7 @@ func TestVerifySaysConvertedNotTestedForEveryExportFramework(t *testing.T) {
 				t.Fatal("verify saved no report")
 			}
 			notes := strings.Join(outcome.Report.Layers["L0"].Notes, "\n")
-			if framework == "typescript" || framework == "python" || framework == "crewai" || framework == "langgraph" {
+			if framework == "typescript" || framework == "python" || framework == "n8n" || framework == "crewai" || framework == "langgraph" {
 				if strings.Contains(notes, "converted, not tested") {
 					t.Errorf("notes = %q; %s is tested", notes, framework)
 				}

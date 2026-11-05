@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .errors import WorkflowError
+from .errors import MalformedResponseError, WorkflowError
 from .files import format_time, parse_time
 from .llm_client import LlmRequest
 from .trigger_window import build_trigger_output
@@ -676,9 +676,12 @@ def _llm_request(settings, prompt):
 
 def _complete_once(llm, request, node_id):
     try:
-        return llm.complete(request)
+        response = llm.complete(request)
+    except MalformedResponseError:
+        raise
     except Exception as cause:
         raise _error("llm_failed", node_id, f"model call failed: {cause}") from cause
+    return response
 
 
 def _answer_text(response):
