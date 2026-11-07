@@ -63,14 +63,76 @@ class FakeStateGraph:
         return self
 
     def invoke(self, state, config):
-        current = self.edges["__start__"]
-        for _ in range(config["recursion_limit"]):
+        waiting = [self.edges["__start__"]]
+        steps = 0
+        while waiting:
+            current = waiting.pop(0)
             if current == "__end__":
-                return state
+                continue
+            steps += 1
+            if steps > config["recursion_limit"]:
+                raise RuntimeError("recursion limit")
             state = dict(state, **self.nodes[current](state))
             path, path_map = self.conditional_edges[current]
-            current = path_map[path(state)]
-        raise RuntimeError("recursion limit")
+            route = path(state)
+            for target in (route if isinstance(route, list) else [route]):
+                waiting.append(path_map[target])
+        return state
+
+
+class FakeUsage:
+    def __init__(self):
+        self.prompt_tokens = 1
+        self.completion_tokens = 1
+        self.total_tokens = 2
+
+
+class FakeCrewAiBaseLLM:
+    def __init__(self, **settings):
+        self.settings = settings
+
+    def _track_token_usage_internal(self, usage):
+        self.usage = usage
+
+
+class FakeCrewAiAgent:
+    def __init__(self, **settings):
+        self.__dict__.update(settings)
+
+
+class FakeCrewAiTask:
+    def __init__(self, **settings):
+        self.__dict__.update(settings)
+        self.agent = settings.get("agent")
+        self.name = settings.get("name")
+        self.description = settings.get("description", "")
+
+
+class FakeCrewAiCrew:
+    def __init__(self, **settings):
+        self.agents = settings.get("agents", [])
+        self.tasks = settings.get("tasks", [])
+
+    def kickoff(self):
+        raws = []
+        for task in self.tasks:
+            text = task.agent.llm.call(messages=[{"role": "user", "content": task.description}])
+            raws.append(str(text))
+        return types.SimpleNamespace(
+            raw=raws[-1] if raws else "",
+            tasks_output=[types.SimpleNamespace(raw=raw) for raw in raws],
+            token_usage=FakeUsage(),
+        )
+
+
+def fake_crewai_module():
+    return types.SimpleNamespace(
+        BaseLLM=FakeCrewAiBaseLLM,
+        LLM=lambda **settings: types.SimpleNamespace(settings=settings),
+        Agent=FakeCrewAiAgent,
+        Task=FakeCrewAiTask,
+        Crew=FakeCrewAiCrew,
+    )
 
 
 def load_orchestrator(framework):
@@ -83,6 +145,8 @@ def load_orchestrator(framework):
     specification.loader.exec_module(module)
     if framework != "python":
         module.framework_available = lambda: True
+    if framework == "crewai":
+        module._import_crewai = fake_crewai_module
     if framework == "langgraph":
         module._import_graph_module = lambda: types.SimpleNamespace(StateGraph=FakeStateGraph, START="__start__", END="__end__")
     return module

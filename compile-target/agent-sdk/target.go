@@ -111,12 +111,25 @@ func findNodeEngineUnsupportedParts(spec *designmodels.WorkflowSpec, intent *int
 					continue
 				}
 				refusal := builderrors.NewErrBlockSettingsInvalid("agent.task", fmt.Sprintf("tools[%d]", toolIndex), reason)
-				parts = append(parts, types.UnsupportedSpecPart{Path: nodePath + fmt.Sprintf(".settings.tools[%d]", toolIndex), Refusal: refusal})
+				part := types.UnsupportedSpecPart{Path: nodePath + fmt.Sprintf(".settings.tools[%d]", toolIndex), Refusal: refusal}
+				parts = replaceOrAppendUnsupportedPart(parts, part)
 			}
 		}
 		parts = append(parts, findUnsupportedToolParts(node, nodePath)...)
 	}
 	return parts
+}
+
+// replaceOrAppendUnsupportedPart keeps one refusal per path: the Agent SDK tool rule replaces the generic
+// read-only block rule at the same tool entry with its more specific message.
+func replaceOrAppendUnsupportedPart(parts []types.UnsupportedSpecPart, part types.UnsupportedSpecPart) []types.UnsupportedSpecPart {
+	for index := range parts {
+		if parts[index].Path == part.Path {
+			parts[index] = part
+			return parts
+		}
+	}
+	return append(parts, part)
 }
 
 // agentTaskToolNames reads the tools setting of one agent.task block, in its original order.
