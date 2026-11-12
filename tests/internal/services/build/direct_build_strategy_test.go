@@ -22,7 +22,6 @@ import (
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/repositories/deployrepositories"
 	"harness_cli/internal/services/build"
-	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/storage"
 	"harness_cli/internal/testutil"
@@ -273,12 +272,27 @@ func TestPythonStrategyStopsWhenAPartFailsItsSharedCases(t *testing.T) {
 	}
 }
 
-// T4: after slice 22 all six frameworks are built directly and tested; none is labelled converted, not tested.
-func TestEveryFrameworkIsBuiltDirectlyAndTested(t *testing.T) {
-	for _, framework := range intakemodels.FrameworkOptions() {
+// T4: unfinished frameworks keep today's path and say "converted, not tested", never "tested".
+func TestUnfinishedFrameworksAreLabelledConvertedNotTested(t *testing.T) {
+	for _, framework := range []string{"crewai", "langgraph", "n8n", "agent-sdk"} {
 		t.Run(framework, func(t *testing.T) {
-			if got := intake.FrameworkTestStatus(framework); got != shared.TestStatusTested {
-				t.Errorf("FrameworkTestStatus(%q) = %q, want %q", framework, got, shared.TestStatusTested)
+			fixture := newBuildServiceFixture(t, buildServiceXPostingSpec())
+			fixture.intentService.intent.Target = &sharedmodels.ProductTarget{Framework: framework, Hosting: sharedmodels.HostingThisComputer}
+			fixture.exportService.export = buildmodels.FrameworkExport{Framework: framework, Exported: true, Directory: "exports/" + framework, Files: 4, Checked: true}
+
+			result, err := directBuildRun(fixture, directBuildDependencies(fixture, nil, nil))
+
+			if err != nil {
+				t.Fatalf("expected the legacy path to pass, got %v", err)
+			}
+			if result.TestStatus != shared.TestStatusConverted || result.Export.TestStatus != shared.TestStatusConverted {
+				t.Errorf("expected converted, not tested on result and export, got %q and %q", result.TestStatus, result.Export.TestStatus)
+			}
+			if result.TestedFolder != "exports/"+framework || result.Export.TestedFolder != "exports/"+framework {
+				t.Errorf("expected tested folder exports/%s, got %q and %q", framework, result.TestedFolder, result.Export.TestedFolder)
+			}
+			if result.TestStatus == shared.TestStatusTested || result.Export.TestStatus == shared.TestStatusTested {
+				t.Error("an unfinished framework must never say tested")
 			}
 		})
 	}
@@ -346,13 +360,13 @@ func TestDirectBuildADRAndDocsArePresent(t *testing.T) {
 	}
 }
 
-// T6/T7: the demo design and every spec CheckSpec accepts compile for TypeScript, Python and CrewAI, and every
-// framework has the parts this branch owns: a strategy, a product program and its pinned version entry.
-func TestDemoAndAcceptedSpecsCompileForTypeScriptPythonAndCrewAI(t *testing.T) {
+// T6/T7: the demo design and every spec CheckSpec accepts compile for TypeScript and Python, and every framework
+// has the parts this branch owns: a strategy, a product program and its pinned version entry.
+func TestDemoAndAcceptedSpecsCompileForTypeScriptAndPython(t *testing.T) {
 	targets := oneCheckAllTargets(t)
 	specs := oneCheckExampleSpecs(t)
 	for name, spec := range specs {
-		for _, framework := range []string{intakemodels.FrameworkTypeScript, intakemodels.FrameworkPython, intakemodels.FrameworkCrewAI} {
+		for _, framework := range []string{intakemodels.FrameworkTypeScript, intakemodels.FrameworkPython} {
 			frameworkSpec := oldSpecWithTarget(spec, framework)
 			if len(targets[framework].CheckSpec(frameworkSpec, testutil.NewXPostingIntent())) > 0 {
 				continue // CheckSpec refuses it for this framework, so Compile must refuse it too (tested elsewhere)
@@ -367,9 +381,6 @@ func TestDemoAndAcceptedSpecsCompileForTypeScriptPythonAndCrewAI(t *testing.T) {
 	}
 	if _, err := targets[intakemodels.FrameworkPython].Compile(oldSpecWithTarget(newXPostingCompileSpec(), intakemodels.FrameworkPython), testutil.NewXPostingIntent(), storage.NewMemoryFileStore()); err != nil {
 		t.Errorf("demo x-posting design must compile for Python: %v", err)
-	}
-	if _, err := targets[intakemodels.FrameworkCrewAI].Compile(oldSpecWithTarget(newXPostingCompileSpec(), intakemodels.FrameworkCrewAI), testutil.NewXPostingIntent(), storage.NewMemoryFileStore()); err != nil {
-		t.Errorf("demo x-posting design must compile for CrewAI: %v", err)
 	}
 	versions := readFrameworkVersions(t)
 	fixture := newBuildServiceFixture(t, buildServiceXPostingSpec())
@@ -388,9 +399,9 @@ func TestDemoAndAcceptedSpecsCompileForTypeScriptPythonAndCrewAI(t *testing.T) {
 	checklists := map[string][]checklistPart{
 		"typescript": {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 16"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
 		"python":     {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 16"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
-		"n8n":        {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", true, ""}, {"block writers", true, ""}, {"framework page", true, ""}, {"one bench request", false, "slice 9"}},
-		"crewai":     {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", true, ""}, {"block writers", true, ""}, {"framework page", true, ""}, {"one bench request", false, "slice 9"}},
-		"langgraph":  {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", true, ""}, {"block writers", true, ""}, {"framework page", true, ""}, {"one bench request", false, "slice 9"}},
+		"n8n":        {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 19"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
+		"crewai":     {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 20"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
+		"langgraph":  {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 21"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
 		"agent-sdk":  {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 22"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
 	}
 	for _, framework := range intakemodels.FrameworkOptions() {
@@ -816,11 +827,14 @@ func TestPythonStrategyRebuildsAMarkedBodyThatFailsSharedCases(t *testing.T) {
 	fixture.intentService.intent.Target = &sharedmodels.ProductTarget{Framework: "python", Hosting: sharedmodels.HostingThisComputer}
 	fixture.coreAdapter.answersByNode["guard"] = []buildServiceCoreAnswer{buildServiceAnswer(string(directBuildPythonAnswer(t,
 		"guard", "def body(inputs, context):\n    return {\"passed\": True, \"failures\": []}\n", "")), 0.3)}
-	if err := fixture.memoryStore.WriteFile("exports/python/nodes/draft_body.py", []byte("# forge:builder node=draft spec="+nodeBodyTestSpecHash+
+	spec := buildServiceXPostingSpec()
+	draftHash := build.NodeSpecHash(spec, spec.Nodes[1])
+	guardHash := build.NodeSpecHash(spec, spec.Nodes[2])
+	if err := fixture.memoryStore.WriteFile("exports/python/nodes/draft_body.py", []byte("# forge:builder node=draft spec="+draftHash+
 		"\ndef build_prompt(prompt_text, inputs):\n    return prompt_text\n")); err != nil {
 		t.Fatalf("could not mark draft: %v", err)
 	}
-	if err := fixture.memoryStore.WriteFile("exports/python/nodes/guard_body.py", []byte("# forge:builder node=guard spec="+nodeBodyTestSpecHash+
+	if err := fixture.memoryStore.WriteFile("exports/python/nodes/guard_body.py", []byte("# forge:builder node=guard spec="+guardHash+
 		"\ndef body(inputs, context):\n    return {\"passed\": False, \"failures\": [\"old\"]}\n")); err != nil {
 		t.Fatalf("could not mark guard: %v", err)
 	}

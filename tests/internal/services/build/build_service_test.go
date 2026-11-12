@@ -229,18 +229,15 @@ func (service *buildServiceFakeProfileService) GetSystemPrompt(profile sharedmod
 
 // buildServiceFakeCompileService writes S34-like stubs for body nodes when absent and returns a fixed result.
 type buildServiceFakeCompileService struct {
-	callLog           *buildServiceCallLog
-	spec              *designmodels.WorkflowSpec
-	memoryStore       *storage.MemoryFileStore
-	specHash          string
-	warnings          []string      // the warnings the fake compile result carries
-	builtNotRun       bool          // the fake compile result says the product was built but not run
-	notRunReason      string        // why the fake product was not run
-	errorsByCall      map[int]error // 1-based call number → error
-	calls             int
-	targetNames       []string
-	outDirectories    []string
-	builtNotRunByCall map[int]bool // 1-based compile call number -> BuiltNotRun on that call
+	callLog        *buildServiceCallLog
+	spec           *designmodels.WorkflowSpec
+	memoryStore    *storage.MemoryFileStore
+	specHash       string
+	warnings       []string      // the warnings the fake compile result carries
+	errorsByCall   map[int]error // 1-based call number → error
+	calls          int
+	targetNames    []string
+	outDirectories []string
 }
 
 // Compile records the arguments, writes missing stubs and returns the result or the canned error for this call.
@@ -258,17 +255,11 @@ func (service *buildServiceFakeCompileService) Compile(ctx context.Context, targ
 			service.writeStubWhenAbsent(build.NodePromptPath(node.ID), node, "prompt for "+node.ID+"\n")
 		}
 	}
-	result := buildmodels.CompileResult{
+	return buildmodels.CompileResult{
 		Target: buildmodels.CompileTargetTypeScript, OutDirectory: buildServiceTestProjectDirectory,
 		TemplatedFiles: 48, LLMFiles: 3, LLMOwnedFiles: []string{}, KeptFiles: []string{},
 		SpecHash: service.specHash, SpecID: service.spec.ID, NodeCount: len(service.spec.Nodes), Checked: true, Warnings: service.warnings,
-		BuiltNotRun: service.builtNotRun, NotRunReason: service.notRunReason,
-	}
-	if service.builtNotRunByCall[service.calls] {
-		result.BuiltNotRun = true
-		result.NotRunReason = "its packages are not installed: exports/agent-sdk/node_modules is missing"
-	}
-	return result, nil
+	}, nil
 }
 
 // writeStubWhenAbsent writes a stub for a body-kind node, like S34, only when the file is missing.
@@ -386,7 +377,7 @@ func (core *buildServiceFakeCoreAdapter) Run(ctx context.Context, request types.
 	if ctx.Err() != nil {
 		return types.AgentRunResult{}, ctx.Err()
 	}
-	answer := core.nextAnswer(nodeID, request)
+	answer := core.nextAnswer(nodeID)
 	if answer.cancelFirst && core.cancel != nil {
 		core.cancel()
 	}
@@ -400,41 +391,19 @@ func (core *buildServiceFakeCoreAdapter) Run(ctx context.Context, request types.
 	return result, answer.err
 }
 
-// nextAnswer pops the node's next scripted answer, or returns a valid one in the language the request asks for.
-func (core *buildServiceFakeCoreAdapter) nextAnswer(nodeID string, request types.AgentRunRequest) buildServiceCoreAnswer {
+// nextAnswer pops the node's next scripted answer, or returns a valid one.
+func (core *buildServiceFakeCoreAdapter) nextAnswer(nodeID string) buildServiceCoreAnswer {
 	queue := core.answersByNode[nodeID]
 	if len(queue) > 0 {
 		core.answersByNode[nodeID] = queue[1:]
 		return queue[0]
 	}
-	answer := buildServiceValidAnswer(core.t, nodeID, core.kindsByNode[nodeID])
-	if string(request.OutputSchemaJSON) == string(assets.PythonBodySchemaJSON) {
-		answer = buildServiceValidPythonAnswer(core.t, nodeID, core.kindsByNode[nodeID])
-	}
 	return buildServiceCoreAnswer{
-		structuredOutput: answer,
+		structuredOutput: buildServiceValidAnswer(core.t, nodeID, core.kindsByNode[nodeID]),
 		stopReason:       coreadapters.StopReasonCompleted,
 		costUSD:          core.defaultCosts[nodeID],
 		costSource:       core.costSource,
 	}
-}
-
-// buildServiceValidPythonAnswer is a valid python_body answer for a node of the given kind.
-func buildServiceValidPythonAnswer(t *testing.T, nodeID string, kind string) json.RawMessage {
-	t.Helper()
-	body := "def body(inputs, context):\n    return inputs\n"
-	if kind == designmodels.NodeKindLLM {
-		body = "def build_prompt(prompt_text, inputs):\n    return prompt_text\n"
-	}
-	promptText := ""
-	if kind == designmodels.NodeKindLLM {
-		promptText = buildServiceValidPrompt
-	}
-	encoded, err := json.Marshal(map[string]string{"node_id": nodeID, "body_py": body, "prompt_md": promptText, "notes": ""})
-	if err != nil {
-		t.Fatalf("could not encode the python answer: %v", err)
-	}
-	return encoded
 }
 
 // Fork is not used by the build.
@@ -452,10 +421,6 @@ func buildServiceNodeIDOfRequest(request types.AgentRunRequest) string {
 		if strings.HasPrefix(path, "exports/") && strings.Contains(path, "/nodes/") && strings.HasSuffix(path, "_body.py") {
 			afterNodes := strings.SplitN(path, "/nodes/", 2)[1]
 			return strings.TrimSuffix(afterNodes, "_body.py")
-		}
-		if strings.HasPrefix(path, "exports/") && strings.Contains(path, "/src/nodes/") && strings.HasSuffix(path, "/body.ts") {
-			afterNodes := strings.SplitN(path, "/src/nodes/", 2)[1]
-			return strings.TrimSuffix(afterNodes, "/body.ts")
 		}
 	}
 	return "?"
@@ -528,7 +493,7 @@ func newBuildServiceFixture(t *testing.T, spec *designmodels.WorkflowSpec) *buil
 	}
 	builderProfile := testutil.TestAgentProfile(sharedmodels.ProfileBuilder, sharedmodels.ProfileModeBuild,
 		[]string{"Read", "Glob", "Grep", "Write", "Edit"},
-		[]string{"src/nodes/*/body.ts", "prompts/**", "exports/*/src/nodes/*/body.ts", "exports/*/nodes/*_body.py", "exports/*/prompts/*.md"}, []string{".forge/judge/**"})
+		[]string{"src/nodes/*/body.ts", "prompts/**", "exports/*/nodes/*_body.py", "exports/*/prompts/*.md"}, []string{".forge/judge/**"})
 	builderProfile.MaxTurns = 60
 	builderProfile.TokenBudget = 300000
 	return &buildServiceFixture{
@@ -591,6 +556,13 @@ func (fixture *buildServiceFixture) run() (buildmodels.BuildResult, error) {
 func (fixture *buildServiceFixture) markBody(t *testing.T, nodeID string, specHash string) {
 	t.Helper()
 
+	if specHash == nodeBodyTestSpecHash {
+		for _, node := range fixture.specService.spec.Nodes {
+			if node.ID == nodeID {
+				specHash = build.NodeSpecHash(fixture.specService.spec, node)
+			}
+		}
+	}
 	content := build.BuilderMarkerLine(nodeID, specHash) + "\n" + "export const earlier = \"" + nodeID + "\";\n"
 	if err := fixture.memoryStore.WriteFile(build.NodeBodyPath(nodeID), []byte(content)); err != nil {
 		t.Fatalf("could not write the marked body: %v", err)
@@ -747,7 +719,8 @@ func TestBuildXPostingWritesOnlyBodiesAndPassesTheGate(t *testing.T) {
 		t.Errorf("expected only %v written, got %v", expectedWrites, fixture.recordingStore.writtenPaths)
 	}
 	draftBody := nodeBodyReadFile(t, fixture.memoryStore, "src/nodes/draft/body.ts")
-	if draftBody != build.BuilderMarkerLine("draft", nodeBodyTestSpecHash)+"\n"+buildServiceValidBody("draft") {
+	draftNodeHash := build.NodeSpecHash(fixture.specService.spec, fixture.specService.spec.Nodes[1])
+	if draftBody != build.BuilderMarkerLine("draft", draftNodeHash)+"\n"+buildServiceValidBody("draft") {
 		t.Errorf("expected the marked draft body, got %q", draftBody)
 	}
 	if !reflect.DeepEqual(buildServiceActions(result), []string{"templated", "built", "built", "templated", "templated", "templated"}) {

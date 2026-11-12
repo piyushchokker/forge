@@ -839,25 +839,18 @@ func TestCompileAgentSDKTargetWritesTheAgentProject(t *testing.T) {
 	}
 }
 
-// Slice 22 T4: compile --target agent-sdk on the x-posting spec uses the Node engine (the single-agent-only old
-// refusal is gone) and writes the shared engine files into --out.
-func TestCompileAgentSDKTargetCompilesXPostingSpecOnTheNodeEngine(t *testing.T) {
+// S61 T18 (R05, R11; S58 T38; E03): compile --target agent-sdk on the x-posting spec exits 2 and writes no files.
+func TestCompileAgentSDKTargetRefusesTheXPostingSpec(t *testing.T) {
 	workingDirectory := t.TempDir()
 	environment := waveFourCompileSetup(t, workingDirectory)
 
-	standardOutput, errorOutput, exitCode := runForgeWithEnvironment(t, workingDirectory, environment, "compile", "--target", "agent-sdk", "--out", "agent")
+	_, errorOutput, exitCode := runForgeWithEnvironment(t, workingDirectory, environment, "compile", "--target", "agent-sdk", "--out", "agent")
 
-	if exitCode != 0 {
-		t.Fatalf("expected exit 0, got %d\nstdout: %s\nstderr: %s", exitCode, standardOutput, errorOutput)
+	if exitCode != 2 || !strings.Contains(errorOutput, "exactly one agent node") {
+		t.Errorf("expected exit 2 naming 'exactly one agent node', got %d: %s", exitCode, errorOutput)
 	}
-	for _, relativePath := range []string{
-		filepath.Join("agent", "src", "main.ts"), filepath.Join("agent", "src", "workflow.ts"),
-		filepath.Join("agent", "src", "runtime", "clock.ts"), filepath.Join("agent", "src", "forge", "run_agent.ts"),
-		filepath.Join("agent", "package.json"),
-	} {
-		if _, err := os.Stat(filepath.Join(workingDirectory, relativePath)); err != nil {
-			t.Errorf("expected %s: %v", relativePath, err)
-		}
+	if _, err := os.Stat(filepath.Join(workingDirectory, "agent")); err == nil {
+		t.Error("expected no agent folder to be written")
 	}
 }
 

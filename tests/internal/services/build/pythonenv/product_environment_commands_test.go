@@ -239,9 +239,15 @@ func TestAStopDuringARepairOfAWorkingProductIsACancelledCommand(t *testing.T) {
 
 // Minor: a stop during RepairProductEnvironment's initial check is a cancelled command (exit 10), not internal_error.
 func TestAStopDuringTheInitialCheckOfARepairIsACancelledCommand(t *testing.T) {
-	_, service := newReadyFixture(t, readyProducts[0], readyInstalls[0], "yes", readyForcedPythons[2])
+	fixture, service := newReadyFixture(t, readyProducts[0], readyInstalls[0], "yes", readyForcedPythons[2])
 	ctx, stop := context.WithCancel(context.Background())
-	stop()
+	answer := fixture.runner.Handler
+	fixture.runner.Handler = func(request types.ProcessRequest) *testutil.FakeAnswer {
+		if isShortStart(request.Command) {
+			stop()
+		}
+		return answer(request)
+	}
 
 	_, err := service.RepairProductEnvironment(ctx, "crewai", nil)
 
@@ -264,11 +270,17 @@ func TestAStopDuringPrepareForcedPythonIsACancelledCommand(t *testing.T) {
 	}
 }
 
-// R2: a stop during PrepareProductEnvironment's initial check is a cancelled command (exit 10).
+// R2: a stop during PrepareProductEnvironment's initial short start is a cancelled command (exit 10).
 func TestAStopDuringPrepareInitialCheckIsACancelledCommand(t *testing.T) {
-	_, service := newReadyFixture(t, readyProducts[0], readyInstalls[0], "yes", readyForcedPythons[2])
+	fixture, service := newReadyFixture(t, readyProducts[0], readyInstalls[0], "yes", readyForcedPythons[2])
 	ctx, stop := context.WithCancel(context.Background())
-	stop()
+	answer := fixture.runner.Handler
+	fixture.runner.Handler = func(request types.ProcessRequest) *testutil.FakeAnswer {
+		if isShortStart(request.Command) {
+			stop()
+		}
+		return answer(request)
+	}
 
 	_, err := service.PrepareProductEnvironment(ctx, "crewai", nil)
 
