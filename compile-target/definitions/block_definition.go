@@ -89,6 +89,15 @@ func addBlockNodeOptionalFields(definition map[string]any, node designmodels.Spe
 	if node.Out.Schema != "" {
 		definition["output_schema"] = node.Out.Schema
 	}
+	if strings.TrimSpace(node.Role) != "" {
+		definition["role"] = node.Role
+	}
+	if strings.TrimSpace(node.Goal) != "" {
+		definition["goal"] = node.Goal
+	}
+	if strings.TrimSpace(node.Backstory) != "" {
+		definition["backstory"] = node.Backstory
+	}
 	if node.OnFail != "" {
 		definition["on_fail"] = node.OnFail
 	}
@@ -97,6 +106,15 @@ func addBlockNodeOptionalFields(definition map[string]any, node designmodels.Spe
 	}
 	if len(node.Covers) > 0 {
 		definition["covers"] = node.Covers
+	}
+	if node.StepCap > 0 {
+		definition["step_cap"] = node.StepCap
+	}
+	if len(node.Tools) > 0 {
+		definition["tools"] = node.Tools
+	}
+	if len(node.DataEgress) > 0 {
+		definition["data_egress"] = node.DataEgress
 	}
 }
 
