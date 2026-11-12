@@ -24,11 +24,9 @@ import (
 	"harness_cli/internal/models/buildmodels"
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/intakemodels"
-	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/repositories/designrepositories"
 	"harness_cli/internal/services/build"
 	"harness_cli/internal/services/design"
-	"harness_cli/internal/services/lintrules"
 	"harness_cli/internal/storage"
 	"harness_cli/internal/testutil"
 	"harness_cli/internal/types"
@@ -188,112 +186,21 @@ func TestCheckSpecReportsEveryProblemOfTheTypeScriptTargetInAFixedOrder(t *testi
 	}
 }
 
-// T2: the same for the Agent SDK target: many problems come back in one fixed order.
-func TestCheckSpecReportsTheAgentSDKTargetProblemsInAFixedOrder(t *testing.T) {
+// T2: the same for the Agent SDK target.
+func TestCheckSpecReportsEveryProblemOfTheAgentSDKTargetInAFixedOrder(t *testing.T) {
 	spec := newAgentSDKJobSearchSpec()
-	spec.Edges = [][2]string{{"daily", "ghost"}}
-	spec.Nodes[1].Uses = "not a connector"
-	spec.Nodes[1].Retry = &designmodels.RetryPolicy{On: []string{"not-an-event"}, Max: 2}
-	spec.Nodes[1].Timeout = "soon"
-	spec.Nodes[1].OnFail = "tell the owner"
+	spec.Nodes[1].Uses = "mcp:job-feed/list_postings"
+	spec.Nodes[1].Retry = &designmodels.RetryPolicy{On: []string{"timeout"}, Max: 2}
+	spec.Nodes[1].OnFail = "stop"
 	target := oneCheckAllTargets(t)[intakemodels.FrameworkAgentSDK]
 
 	problems := target.CheckSpec(spec, agentSDKJobSearchIntent())
 
-	expectedPaths := []string{"edges[0][1]", "nodes[1].uses", "nodes[1].retry.on[0]", "nodes[1].timeout", "nodes[1].on_fail"}
-	if !reflect.DeepEqual(oneCheckPaths(problems), expectedPaths) {
-		t.Fatalf("expected problems %q in a fixed order, got %+v", expectedPaths, problems)
-	}
-	if !strings.Contains(problems[0].Message, "ghost") {
-		t.Errorf("expected the unknown edge problem to name ghost, got %+v", problems[0])
+	if !reflect.DeepEqual(oneCheckPaths(problems), []string{"nodes[1].uses", "nodes[1].retry", "nodes[1].on_fail"}) {
+		t.Fatalf("expected three problems in field order, got %+v", problems)
 	}
 	if !reflect.DeepEqual(problems, target.CheckSpec(spec, agentSDKJobSearchIntent())) {
 		t.Errorf("a second call must give the same problems in the same order")
-	}
-	if oneCheckCompiles(target, spec) == nil {
-		t.Error("expected Compile to refuse the same problems")
-	}
-}
-
-// T2 (slice 22): no send or write tool reaches an agent.task allowlist, under any common name or mcp spelling.
-func TestCheckSpecAndCompileRefuseSendAndWriteToolsInAgentTask(t *testing.T) {
-	target := oneCheckAllTargets(t)[intakemodels.FrameworkAgentSDK]
-	forbidden := []string{
-		"mcp__gmail__send_email", "mcp__filesystem__write_file", "mcp:gmail/send_email",
-		"SendEmail", "send_email", "slack_post_message", "gmail_send", "CreateIssue", "UpdateRow",
-		"DeleteFile", "WriteFile", "Bash", "Shell", "ExecuteCommand", "PostTweet", "PublishPage",
-	}
-	for _, toolName := range forbidden {
-		t.Run("refuses "+toolName, func(t *testing.T) {
-			spec := agentTaskToolSpec([]any{toolName})
-			problems := target.CheckSpec(spec, agentSDKJobSearchIntent())
-			if len(problems) != 1 || problems[0].Path != "nodes[1].settings.tools[0]" ||
-				!strings.Contains(problems[0].Message, "never gets a write or send tool") {
-				t.Errorf("expected one tool refusal at nodes[1].settings.tools[0], got %+v", problems)
-			}
-			if oneCheckCompiles(target, spec) == nil {
-				t.Errorf("expected Compile to refuse the forbidden tool %q", toolName)
-			}
-		})
-	}
-	accepted := agentTaskToolSpec([]any{"web_search", "mcp:job-feed/list_postings", "mcp__job-feed__list_postings"})
-	if problems := target.CheckSpec(accepted, agentSDKJobSearchIntent()); len(problems) != 0 {
-		t.Errorf("expected read tools to be accepted, got %+v", problems)
-	}
-	if err := oneCheckCompiles(target, accepted); err != nil {
-		t.Errorf("expected read tools to compile, got %v", err)
-	}
-}
-
-// Slice 22 re-review F4/F5: engine agent.task settings and engine node tools apply the shared tool-name grammar,
-// known-builtin, duplicate and forbidden rules, including concatenated lowercase send/write stems.
-func TestAgentSDKTargetRefusesBadToolNamesOnEngineSettingsAndNodeTools(t *testing.T) {
-	target := oneCheckAllTargets(t)[intakemodels.FrameworkAgentSDK]
-	engineNodeToolsSpec := func(tools []string) *designmodels.WorkflowSpec {
-		spec := newAgentSDKJobSearchSpec()
-		spec.Nodes[0].OnFail = "route(find_jobs)" // forces the Node engine path
-		spec.Nodes[1].Tools = tools
-		return spec
-	}
-	cases := []struct {
-		name   string
-		spec   *designmodels.WorkflowSpec
-		path   string
-		reason string
-	}{
-		{name: "unknown setting builtin", spec: agentTaskToolSpec([]any{"totally_unknown"}), path: "nodes[1].settings.tools[0]", reason: agentSDKNotAllowedReasonOf("totally_unknown")},
-		{name: "bad mcp grammar setting", spec: agentTaskToolSpec([]any{"mcp:Jobs/list"}), path: "nodes[1].settings.tools[0]", reason: agentSDKMCPGrammarReason},
-		{name: "duplicate setting tool", spec: agentTaskToolSpec([]any{"web_search", "web_search"}), path: "nodes[1].settings.tools[1]", reason: `tool "web_search" is listed twice`},
-		{name: "compound forbidden setting tool", spec: agentTaskToolSpec([]any{"mcp:gmail/sendmail"}), path: "nodes[1].settings.tools[0]", reason: agentSDKForbiddenReasonOf("mcp:gmail/sendmail")},
-		{name: "unknown node tool", spec: engineNodeToolsSpec([]string{"totally_unknown"}), path: "nodes[1].tools[0]", reason: agentSDKNotAllowedReasonOf("totally_unknown")},
-		{name: "bad mcp grammar node tool", spec: engineNodeToolsSpec([]string{"mcp:Jobs/list"}), path: "nodes[1].tools[0]", reason: agentSDKMCPGrammarReason},
-		{name: "duplicate node tool", spec: engineNodeToolsSpec([]string{"Read", "Read"}), path: "nodes[1].tools[1]", reason: `tool "Read" is listed twice`},
-		{name: "compound forbidden node tool", spec: engineNodeToolsSpec([]string{"mcp:filesystem/writefile"}), path: "nodes[1].tools[0]", reason: agentSDKForbiddenReasonOf("mcp:filesystem/writefile")},
-	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			problems := target.CheckSpec(testCase.spec, agentSDKJobSearchIntent())
-			if len(problems) != 1 || problems[0].Path != testCase.path || !strings.Contains(problems[0].Message, testCase.reason) {
-				t.Errorf("expected one problem at %s containing %q, got %+v", testCase.path, testCase.reason, problems)
-			}
-			if oneCheckCompiles(target, testCase.spec) == nil {
-				t.Errorf("expected Compile to refuse the bad tool")
-			}
-		})
-	}
-}
-
-// agentTaskToolSpec builds a one-agent-task workflow with the listed tool settings.
-func agentTaskToolSpec(tools []any) *designmodels.WorkflowSpec {
-	return &designmodels.WorkflowSpec{
-		Version: 1, ID: "agent-task", Intent: ".forge/intent.yaml",
-		Trigger: designmodels.SpecTrigger{Type: designmodels.SpecTriggerManual},
-		Nodes: []designmodels.SpecNode{
-			{ID: "start", Kind: designmodels.NodeKindTrigger},
-			{ID: "task", Kind: designmodels.NodeKindAgent, Block: "agent.task",
-				Settings: map[string]any{"prompt": "Do it.", "tools": tools}},
-		},
-		Edges: [][2]string{{"start", "task"}},
 	}
 }
 
@@ -307,10 +214,10 @@ func TestCheckSpecReportsEveryProblemOfTheN8nTargetInAFixedOrder(t *testing.T) {
 
 	problems := target.CheckSpec(spec, testutil.NewXPostingIntent())
 
-	// 012 slice 19: n8n wires route(x) through the node error output, so the map node's on_fail route is not a
-	// problem any more; the three real problems stay in fixed order.
-	if !reflect.DeepEqual(oneCheckPaths(problems), []string{"trigger.type", "nodes[2].kind", "nodes[3].kind"}) {
-		t.Fatalf("expected three problems, trigger first and then nodes in order, got %+v", problems)
+	// 012 slice 14a (D45, D117): the map node keeps a route on_fail, and n8n now warns about a route on a step that
+	// is not a check. The warning comes right after that node's kind problem.
+	if !reflect.DeepEqual(oneCheckPaths(problems), []string{"trigger.type", "nodes[2].kind", "nodes[2].on_fail", "nodes[3].kind"}) {
+		t.Fatalf("expected four problems, trigger first and then nodes in order, got %+v", problems)
 	}
 	if !reflect.DeepEqual(problems, target.CheckSpec(spec, testutil.NewXPostingIntent())) {
 		t.Errorf("a second call must give the same problems in the same order")
@@ -354,8 +261,8 @@ func TestCheckSpecRefusesABadOnFailForEveryTargetThatRefusesIt(t *testing.T) {
 	}
 }
 
-// T4 (slice 22): the single-agent-only refusals are gone; two agents and an approval compile on the Node engine.
-func TestAgentSDKTargetAcceptsTwoAgentsAndAnApprovalOnTheNodeEngine(t *testing.T) {
+// T4: the Agent SDK target refuses two agents and an approval step before a build.
+func TestCheckSpecRefusesTwoAgentsAndAnApprovalForTheAgentSDKTarget(t *testing.T) {
 	twoAgents := newAgentSDKJobSearchSpec()
 	secondAgent := twoAgents.Nodes[1]
 	secondAgent.ID = "find_more_jobs"
@@ -367,11 +274,13 @@ func TestAgentSDKTargetAcceptsTwoAgentsAndAnApprovalOnTheNodeEngine(t *testing.T
 	target := oneCheckAllTargets(t)[intakemodels.FrameworkAgentSDK]
 
 	for name, spec := range map[string]*designmodels.WorkflowSpec{"two agents": twoAgents, "an approval": withApproval} {
-		if problems := target.CheckSpec(spec, agentSDKJobSearchIntent()); len(problems) != 0 {
-			t.Errorf("%s: expected CheckSpec to accept the spec, got %+v", name, problems)
+		problems := target.CheckSpec(spec, agentSDKJobSearchIntent())
+
+		if len(problems) == 0 {
+			t.Errorf("%s: expected CheckSpec to refuse the spec", name)
 		}
-		if err := oneCheckCompiles(target, spec); err != nil {
-			t.Errorf("%s: expected Compile to accept the spec, got %v", name, err)
+		if oneCheckCompiles(target, spec) == nil {
+			t.Errorf("%s: expected Compile to refuse the spec too", name)
 		}
 	}
 }
@@ -544,8 +453,8 @@ func TestN8nCheckSpecRefusesAnOnFailTextItWouldDrop(t *testing.T) {
 	}{
 		{onFail: "", expectedPaths: []string{}},
 		{onFail: "stop", expectedPaths: []string{}},
-		// n8n wires route(x) through the error output, but the target must be a direct successor: draft's
-		// successor is guard, while guard's successor is approve, so only the llm node is refused.
+		// 012 slice 14a (D45, D117): n8n does not wire a route yet, so a route on the llm step (nodes[1]) is now a
+		// warning that names the step. Before: no problem at all. The route of the check (nodes[2]) stays silent.
 		{onFail: "route(approve)", expectedPaths: []string{"nodes[1].on_fail"}},
 		{onFail: "tell the owner", expectedPaths: []string{"nodes[1].on_fail", "nodes[2].on_fail"}},
 		{onFail: "route()", expectedPaths: []string{"nodes[1].on_fail", "nodes[2].on_fail"}},
@@ -565,16 +474,17 @@ func TestN8nCheckSpecRefusesAnOnFailTextItWouldDrop(t *testing.T) {
 	}
 }
 
-// F1 (slice 19 review): n8n is built directly, so CheckSpecForFramework("n8n") keeps the shared spec checks and the
-// n8n target's checks but never adds the TypeScript target's block or language rules.
-func TestCheckSpecForFrameworkForN8nDoesNotAddTheTypeScriptProblems(t *testing.T) {
-	n8nProblem := designmodels.SpecValidationProblem{Path: "nodes[2].on_fail", Message: "n8n says no"}
+// 012 slice 8: forge build compiles TypeScript first for every framework, so the TypeScript problems are reported too,
+// and a part both targets refuse is reported once.
+func TestCheckSpecForFrameworkAddsTheTypeScriptProblemsOnce(t *testing.T) {
+	shared := designmodels.SpecValidationProblem{Path: "nodes[2].on_fail", Message: "n8n says no"}
 	fixture := newCompileServiceFixture()
-	n8nTarget := &directBuildCountingTarget{name: "n8n", problems: []designmodels.SpecValidationProblem{n8nProblem}}
-	tsTarget := &directBuildCountingTarget{name: "typescript", problems: []designmodels.SpecValidationProblem{
-		{Path: "nodes[2].on_fail", Message: "typescript says no"}, {Path: "schemas.digest", Message: "bad name"},
-	}}
-	fixture.targets = []types.CompileTarget{n8nTarget, tsTarget}
+	fixture.targets = []types.CompileTarget{
+		&oneCheckFakeTarget{name: "n8n", problems: []designmodels.SpecValidationProblem{shared}},
+		&oneCheckFakeTarget{name: "typescript", problems: []designmodels.SpecValidationProblem{
+			{Path: "nodes[2].on_fail", Message: "typescript says no"}, {Path: "schemas.digest", Message: "bad name"},
+		}},
+	}
 	checker, isChecker := fixture.build(t).(types.SpecBuildChecker)
 	if !isChecker {
 		t.Fatal("expected the compile service to be the build check")
@@ -582,61 +492,10 @@ func TestCheckSpecForFrameworkForN8nDoesNotAddTheTypeScriptProblems(t *testing.T
 
 	problems, err := checker.CheckSpecForFramework("n8n", newXPostingCompileSpec(), testutil.NewXPostingIntent())
 
-	expectedProblems := []designmodels.SpecValidationProblem{n8nProblem}
+	expectedProblems := []designmodels.SpecValidationProblem{shared, {Path: "schemas.digest", Message: "bad name"}}
 	if err != nil || !reflect.DeepEqual(problems, expectedProblems) {
 		t.Errorf("expected %+v, got %+v and %v", expectedProblems, problems, err)
 	}
-	if tsTarget.calls != 0 {
-		t.Errorf("n8n must not call the TypeScript target check, got %d calls", tsTarget.calls)
-	}
-	if n8nTarget.calls != 1 {
-		t.Errorf("expected one n8n target check, got %d", n8nTarget.calls)
-	}
-}
-
-// F1 (slice 19 review): an n8n design with a JavaScript code.custom block passes the build check (and lint L0-17)
-// and compiles, while its CheckSpec agrees with Compile.
-func TestN8nCodeCustomJavaScriptPassesBuildCheckLintAndCompile(t *testing.T) {
-	spec := n8nSlice19Spec()
-	spec.Target = &sharedmodels.ProductTarget{Framework: "n8n", Hosting: sharedmodels.HostingN8nSelfHosted}
-	spec.Nodes = append(spec.Nodes, designmodels.SpecNode{
-		ID: "custom", Kind: designmodels.NodeKindTransform, Block: "code.custom",
-		Settings: map[string]any{"source": "function body(inputs) { return inputs; }", "language": "javascript"},
-	})
-	spec.Edges = append(spec.Edges, [2]string{"nothing", "custom"})
-	intent := n8nSlice19Intent("n8n")
-	targets := oneCheckAllTargets(t)
-	n8nTarget := targets[intakemodels.FrameworkN8n]
-	if problems := n8nTarget.CheckSpec(spec, intent); len(problems) != 0 {
-		t.Fatalf("n8n target refused JavaScript code.custom: %+v", problems)
-	}
-	if _, err := n8nTarget.Compile(spec, intent, storage.NewMemoryFileStore()); err != nil {
-		t.Fatalf("n8n target refused to compile JavaScript code.custom: %v", err)
-	}
-	checker := oneCheckMultiTargetService(t, targets[intakemodels.FrameworkTypeScript], n8nTarget)
-	problems, err := checker.CheckSpecForFramework("n8n", spec, intent)
-	if err != nil || len(problems) != 0 {
-		t.Fatalf("CheckSpecForFramework(n8n) refused JavaScript code.custom: %+v (err %v)", problems, err)
-	}
-	findings := lintrules.NewCanBeBuiltRule(checker).Check(types.LintInput{Spec: spec, Intent: intent})
-	if len(findings) != 0 {
-		t.Fatalf("L0-17 refused a design the n8n build accepts: %+v", findings)
-	}
-}
-
-// oneCheckMultiTargetService builds the real compile service with the given targets.
-func oneCheckMultiTargetService(t *testing.T, targets ...types.CompileTarget) types.SpecBuildChecker {
-	t.Helper()
-	service, err := compiletarget.NewCompileService(oneCheckSpecService(), nil, targets, storage.NewMemoryFileStore(),
-		func(string) types.FileStore { return storage.NewMemoryFileStore() }, nil, types.PythonCheckSettings{}, time.Second, testutil.DiscardLogger())
-	if err != nil {
-		t.Fatalf("could not build the compile service: %v", err)
-	}
-	checker, ok := service.(types.SpecBuildChecker)
-	if !ok {
-		t.Fatal("expected the compile service to be the build check")
-	}
-	return checker
 }
 
 // 012 slice 8: the real build says "Forge bug" only for a refusal the check missed, never for a disk error or a
@@ -704,7 +563,7 @@ func TestEveryTargetRefusesAnOnFailTextWithoutAKnownForm(t *testing.T) {
 	}
 }
 
-// 012 slice 8, round 2: the agent-sdk target refuses free text on the trigger node too; stop stays accepted.
+// 012 slice 8, round 2: the agent-sdk target refuses the text on the trigger node too.
 func TestAgentSDKRefusesAnOnFailTextOnTheTrigger(t *testing.T) {
 	target := oneCheckAllTargets(t)[intakemodels.FrameworkAgentSDK]
 	for onFail, expectedPaths := range map[string][]string{"tell the owner": {"nodes[0].on_fail"}, "stop": {}, "": {}} {
@@ -779,8 +638,8 @@ func TestCheckSpecRefusesASchemaNameTheGeneratedCodeUses(t *testing.T) {
 		schemaName      string
 		expectedMessage string
 	}{
-		{"Record", "cannot compile schema name Record: the generated TypeScript uses this name itself; use RecordData; suggested value: RecordData; say \"fix it\" in the chat"},
-		{"digest", "cannot compile schema name digest: schema name must start with a capital letter and use only letters, digits and _; suggested value: Digest; say \"fix it\" in the chat"},
+		{"Record", "cannot compile schema name Record: the generated TypeScript uses this name itself; use RecordData"},
+		{"digest", "cannot compile schema name digest: schema name must start with a capital letter and use only letters, digits and _"},
 	}
 	for _, testCase := range testCases {
 		spec := oldSpecWithTarget(newXPostingCompileSpec(), intakemodels.FrameworkTypeScript) // a spec with a target gets the new rules as errors

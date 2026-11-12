@@ -282,7 +282,7 @@ func forgeIndexTestInitFile() string {
 		"post to X",
 		"",
 		"## Where changes go",
-		"- Ask for changes in the chat. Edit by hand only `framework` in `.forge/config.json` and your keys in `.env`.",
+		"- Change the workflow through Forge (`forge update \"<change>\"`); never hand-edit `.forge/`.",
 		"",
 		"<!-- forge:index:start -->",
 		"## Index (kept by Forge)",

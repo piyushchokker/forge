@@ -72,9 +72,6 @@ type simulationService struct {
 	eventSink              types.EventSink
 	eventRunID             func() string
 	environmentChecker     types.ProductEnvironmentChecker
-	proofService           types.ProofService
-	n8nContainer           types.N8nContainerRunner
-	projectFileStore       types.FileStore
 	settings               types.SimulationSettings
 	logger                 *slog.Logger
 	currentTime            func() time.Time
@@ -93,9 +90,6 @@ func NewSimulationService(dependencies types.SimulationDependencies, settings ty
 		eventSink:              dependencies.EventSink,
 		eventRunID:             dependencies.EventRunID,
 		environmentChecker:     dependencies.ProductEnvironmentChecker,
-		proofService:           dependencies.ProofService,
-		n8nContainer:           dependencies.N8nContainer,
-		projectFileStore:       dependencies.ProjectFileStore,
 		settings:               settings,
 		logger:                 logger,
 		currentTime:            currentTime,
@@ -152,57 +146,34 @@ func (service *simulationService) FindLatestSimulation() (*verifymodels.Simulati
 }
 
 // runSimulation is the story of one simulation, from the request to the saved run.
-// simulationPreparation is everything runSimulation needs before it chooses a run identity and a window.
-type simulationPreparation struct {
-	spec     *designmodels.WorkflowSpec
-	intent   *intakemodels.IntentContract
-	program  shared.ProductProgram
-	location *time.Location
-}
-
-// prepareSimulation checks the input, loads the spec and intent, and makes sure the product program is ready.
-func (service *simulationService) prepareSimulation(ctx context.Context, request requests.SimulateRequest) (simulationPreparation, error) {
+func (service *simulationService) runSimulation(ctx context.Context, request requests.SimulateRequest) (*verifymodels.SimulationRun, error) {
 	// 1. Check the input and the settings.
 	if err := service.guardSimulationInput(request); err != nil {
-		return simulationPreparation{}, err
+		return nil, err
 	}
 	// 2. Load the spec and the intent; their errors pass through unchanged.
 	spec, intent, err := service.loadSpecAndIntent()
 	if err != nil {
-		return simulationPreparation{}, err
+		return nil, err
 	}
 	// 3. Make sure the product program was built and node is new enough.
-	program, err := simulationExecutionProgram(intent)
-	if err != nil {
-		return simulationPreparation{}, err
-	}
-	if err := service.guardProjectAndNodeAreReady(ctx, program); err != nil {
-		return simulationPreparation{}, err
-	}
-	// 4. Choose the time zone.
-	location, err := chooseSimulationZone(spec, intent)
-	if err != nil {
-		return simulationPreparation{}, err
-	}
-	return simulationPreparation{spec: spec, intent: intent, program: program, location: location}, nil
-}
-
-// runSimulation is the story of one simulation, from the request to the saved run.
-func (service *simulationService) runSimulation(ctx context.Context, request requests.SimulateRequest) (*verifymodels.SimulationRun, error) {
-	prepared, err := service.prepareSimulation(ctx, request)
+	executionProgram, err := simulationExecutionProgram(intent)
 	if err != nil {
 		return nil, err
 	}
-	spec, intent, executionProgram, location := prepared.spec, prepared.intent, prepared.program, prepared.location
+	if err := service.guardProjectAndNodeAreReady(ctx, executionProgram); err != nil {
+		return nil, err
+	}
+	// 4. Choose the time zone, the run id and the simulated window.
+	location, err := chooseSimulationZone(spec, intent)
+	if err != nil {
+		return nil, err
+	}
 	runID, start, err := service.makeRunIdentity()
 	if err != nil {
 		return nil, err
 	}
 	window := chooseSimulationWindow(request, spec.Trigger, location, start)
-	// 4b. An n8n product runs in the pinned temporary n8n container check (S02), never node on workflow.json.
-	if executionProgram.Runtime == shared.RuntimeN8n {
-		return service.runN8nSimulation(ctx, request, spec, intent, executionProgram, runID, window)
-	}
 	// 5. Save the fault plan before the harness starts, when faults are on.
 	faultPlanPath, err := service.saveFaultPlanWhenAsked(request, spec, runID, window)
 	if err != nil {
@@ -223,10 +194,6 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 	run.TestedFolder, run.TestStatus = executionProgram.TestedFolder, executionProgram.Status
 	assertionInputs := simulationAssertionInputs{spec: spec, intent: intent, window: window, notifyConnector: findNotifyConnector(spec, intent), secretValues: harness.secretValues, explicitWindow: request.ExplicitWindow, plannedFires: expectedPlannedFires(spec.Trigger, window)}
 	service.judgeHarnessRun(run, harnessResult, runError, assertionInputs)
-	// 7b. Run the fixed S06 proof scenarios when a proof service is wired. A failed proof row fails the layer.
-	if err := service.runProofSheet(ctx, run, spec); err != nil {
-		return nil, err
-	}
 	// The simulated project is the TypeScript one: the result of an export says that the export was not tested. It is
 	// the last note, because the first one after the settings explains the status in the error line.
 	run.Layer.Notes = append(run.Layer.Notes, intake.FrameworkTestNotes(intent)...)
@@ -235,207 +202,6 @@ func (service *simulationService) runSimulation(ctx context.Context, request req
 		return nil, err
 	}
 	return run, nil
-}
-
-// runN8nSimulation proves the n8n product with the S02 import/test-copy container check instead of a node harness.
-// A passing check is the only passing layer; unavailable docker or the pinned image is unknown (not checked).
-func (service *simulationService) runN8nSimulation(ctx context.Context, request requests.SimulateRequest, spec *designmodels.WorkflowSpec,
-	intent *intakemodels.IntentContract, program shared.ProductProgram, runID string, window types.SimulationWindow) (*verifymodels.SimulationRun, error) {
-	specHash, hashErr := service.specService.SpecHash(spec)
-	if hashErr != nil {
-		return nil, hashErr
-	}
-	service.emitSimulationProgress(0, 1)
-	report, checkErr := CheckN8nProduct(ctx, service.projectFileStore, program.TestedFolder, service.n8nContainer, specHash)
-	if ctx.Err() != nil {
-		return nil, simulateerrors.NewErrSimulationCancelled(ctx.Err())
-	}
-	service.emitSimulationProgress(1, 1)
-	run := service.newSimulationRun(request, runID, window, "")
-	run.Target = intent.Target
-	// Only a passing container check proves the exported n8n product was tested; unknown or failed leaves it unset.
-	if checkErr == nil && report.Passed() {
-		run.TestedFolder, run.TestStatus = program.TestedFolder, program.Status
-	}
-	service.judgeN8nCheckRun(run, report, checkErr)
-	if err := service.runProofSheet(ctx, run, spec); err != nil {
-		return nil, err
-	}
-	run.Layer.Notes = append(run.Layer.Notes, intake.FrameworkTestNotes(intent)...)
-	if err := service.saveSimulationRun(run); err != nil {
-		return nil, err
-	}
-	return run, nil
-}
-
-// judgeN8nCheckRun turns the S02 check report into the L3 layer and one assertion. Never passes a not-checked row.
-func (service *simulationService) judgeN8nCheckRun(run *verifymodels.SimulationRun, report N8nCheckReport, checkErr error) {
-	settingsNote := simulationSettingsNote(run)
-	layer := verifymodels.LayerResult{
-		Simulation: &verifymodels.SimulationResult{RunID: run.RunID, Window: run.Window, Target: run.Target, Ledger: map[string]string{}},
-		Notes:      []string{settingsNote},
-	}
-	assertion := verifymodels.LedgerAssertionResult{ID: "n8n_check", Source: verifymodels.AssertionSourceBuiltIn, Text: "n8n temporary container check"}
-	switch {
-	case checkErr != nil:
-		message := checkErr.Error()
-		layer.Status = sharedmodels.CheckStatusFail
-		layer.Failures = []sharedmodels.CheckFailure{{Assertion: "n8n_check", Message: message}}
-		layer.Notes = append(layer.Notes, "n8n product check failed: "+cleanSimulationNoteText(message))
-		layer.Simulation.Ledger["n8n_check"] = "failed"
-		assertion.Status = sharedmodels.CheckStatusFail
-		assertion.Message = message
-	case report.Passed():
-		layer.Status = sharedmodels.CheckStatusPass
-		layer.Notes = append(layer.Notes, "n8n product check passed: the pinned temporary n8n imported workflow.json and ran the test copy")
-		layer.Simulation.Ledger["n8n_check"] = "passed"
-		assertion.Status = sharedmodels.CheckStatusPass
-		assertion.Observed = "rules, import and test-copy runs passed in the pinned temporary n8n"
-	default:
-		detail := firstNotCheckedN8nDetail(report)
-		layer.Status = sharedmodels.CheckStatusUnknown
-		layer.Notes = append(layer.Notes, "n8n product check not done: "+detail)
-		layer.Simulation.Ledger["n8n_check"] = "not checked"
-		assertion.Status = sharedmodels.CheckStatusUnknown
-		assertion.Observed = detail
-		assertion.Message = detail
-	}
-	if run.TestedFolder != "" {
-		layer.Notes = append(layer.Notes, "tested folder: "+run.TestedFolder+" ("+run.TestStatus+")")
-	}
-	run.Assertions = append(run.Assertions, assertion)
-	run.Layer = layer
-}
-
-// firstNotCheckedN8nDetail returns the reason of the first n8n check level that was not passed, or the shared
-// block cases reason when every level passed but they were not checked.
-func firstNotCheckedN8nDetail(report N8nCheckReport) string {
-	for _, level := range report.Levels {
-		if level.Status != N8nCheckPassed {
-			if level.Detail != "" {
-				return level.Detail
-			}
-			return "level " + fmt.Sprint(level.Level) + " " + level.Status
-		}
-	}
-	if report.SharedBlockCases != "" && !strings.HasPrefix(report.SharedBlockCases, N8nCheckPassed+":") {
-		return report.SharedBlockCases
-	}
-	return "n8n product check did not pass"
-}
-
-// runProofSheet runs the S06 proof service when it is wired, attaches the sheet to the run and layer, and fails
-// the layer when any proof row failed.
-func (service *simulationService) runProofSheet(ctx context.Context, run *verifymodels.SimulationRun, spec *designmodels.WorkflowSpec) error {
-	if service.proofService == nil || !specUsesBlocks(spec) {
-		return nil
-	}
-	sheet, err := service.proofService.RunProof(ctx)
-	if err != nil {
-		return service.recordProofRunFailure(ctx, run, err)
-	}
-	run.Proof = sheet
-	attachProofSheetToSimulation(run, sheet)
-	switch {
-	case sheet.Failed():
-		applyProofSheetFailure(run, sheet)
-	case sheet.HasUnrun():
-		applyProofSheetUnrun(run, sheet)
-	}
-	return nil
-}
-
-// recordProofRunFailure turns a proof service error into a cancelled run error or an error_infra layer.
-func (service *simulationService) recordProofRunFailure(ctx context.Context, run *verifymodels.SimulationRun, proofErr error) error {
-	if ctx.Err() != nil {
-		return simulateerrors.NewErrSimulationCancelled(ctx.Err())
-	}
-	service.logger.Error("running the proof sheet failed", "run_id", run.RunID, "error", proofErr)
-	run.Layer.Status = sharedmodels.CheckStatusErrorInfra
-	insertSimulationNoteAfterSettings(run, "proof sheet could not run: "+proofErr.Error())
-	return nil
-}
-
-// attachProofSheetToSimulation records the sheet and its counts on the simulation result.
-func attachProofSheetToSimulation(run *verifymodels.SimulationRun, sheet *verifymodels.ProofSheet) {
-	if run.Layer.Simulation == nil {
-		return
-	}
-	run.Layer.Simulation.Proof = sheet
-	if run.Layer.Simulation.Ledger == nil {
-		run.Layer.Simulation.Ledger = map[string]string{}
-	}
-	passed, failed, notDone := sheet.Counts()
-	run.Layer.Simulation.Ledger["proof_passed"] = fmt.Sprint(passed)
-	run.Layer.Simulation.Ledger["proof_failed"] = fmt.Sprint(failed)
-	run.Layer.Simulation.Ledger["proof_not_done"] = fmt.Sprint(notDone)
-}
-
-// applyProofSheetFailure marks the layer failed and records the first failing proof row.
-func applyProofSheetFailure(run *verifymodels.SimulationRun, sheet *verifymodels.ProofSheet) {
-	failure := sheet.FirstFailure()
-	run.Layer.Status = sharedmodels.CheckStatusFail
-	run.Assertions = append(run.Assertions, verifymodels.LedgerAssertionResult{
-		ID: "proof_sheet", Source: verifymodels.AssertionSourceBuiltIn, Text: "S06 proof sheet",
-		Status: sharedmodels.CheckStatusFail, Observed: proofCountsText(sheet), Message: failure,
-	})
-	if run.Layer.Simulation != nil {
-		run.Layer.Simulation.Failures = append(run.Layer.Simulation.Failures, sharedmodels.CheckFailure{
-			Assertion: "proof_sheet", Message: failure,
-		})
-	}
-	insertSimulationNoteAfterSettings(run, "proof sheet failed: "+failure)
-}
-
-// applyProofSheetUnrun marks a passing layer unknown when some proof rows did not run.
-func applyProofSheetUnrun(run *verifymodels.SimulationRun, sheet *verifymodels.ProofSheet) {
-	if run.Layer.Status == sharedmodels.CheckStatusPass || run.Layer.Status == sharedmodels.CheckStatusWarn || run.Layer.Status == "" {
-		run.Layer.Status = sharedmodels.CheckStatusUnknown
-	}
-	insertSimulationNoteAfterSettings(run, "proof sheet is not done: "+firstUnrunProofDetail(sheet))
-}
-
-// proofCountsText is "6 passed, 1 failed, 1 not done" of a proof sheet's rows.
-func proofCountsText(sheet *verifymodels.ProofSheet) string {
-	passed, failed, notDone := sheet.Counts()
-	return fmt.Sprintf("%d passed, %d failed, %d not done", passed, failed, notDone)
-}
-
-// firstUnrunProofDetail is the reason of the first scenario row that did not run.
-func firstUnrunProofDetail(sheet *verifymodels.ProofSheet) string {
-	for _, row := range sheet.Rows {
-		if row.ID != verifymodels.ProofRowRealEmail && row.Status != verifymodels.ProofStatusPassed && row.Status != verifymodels.ProofStatusFailed {
-			if row.Detail != "" {
-				return row.Detail
-			}
-			return row.Label + " not done"
-		}
-	}
-	return "a proof check did not run"
-}
-
-// specUsesBlocks reports whether a workflow is built from ready-made blocks, which is the case the fixed S06
-// news-email proof scenarios can run.
-func specUsesBlocks(spec *designmodels.WorkflowSpec) bool {
-	for _, node := range spec.Nodes {
-		if node.Block != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// insertSimulationNoteAfterSettings puts note right after the settings line so the error line names the cause.
-func insertSimulationNoteAfterSettings(run *verifymodels.SimulationRun, note string) {
-	notes := run.Layer.Notes
-	if len(notes) <= 1 {
-		run.Layer.Notes = append(run.Layer.Notes, note)
-		return
-	}
-	updated := append([]string{}, notes[:1]...)
-	updated = append(updated, note)
-	updated = append(updated, notes[1:]...)
-	run.Layer.Notes = updated
 }
 
 // simulationExecutionProgram returns the program whose product a simulation runs: the framework's own program
@@ -489,9 +255,6 @@ func (service *simulationService) loadSpecAndIntent() (*designmodels.WorkflowSpe
 func (service *simulationService) guardProjectAndNodeAreReady(ctx context.Context, program shared.ProductProgram) error {
 	if err := service.guardProjectIsBuilt(program); err != nil {
 		return err
-	}
-	if program.Runtime == shared.RuntimeN8n {
-		return nil
 	}
 	return service.checkNodeIsReady(ctx)
 }
@@ -695,9 +458,6 @@ func (service *simulationService) productExecutable(ctx context.Context, program
 		if err == nil && environment.Status == types.ProductEnvironmentReady && environment.PythonPath != "" {
 			return environment.PythonPath
 		}
-	}
-	if service.settings.FallbackPythonProgram != "" {
-		return service.settings.FallbackPythonProgram
 	}
 	return program.EnvironmentProgramIn(service.settings.ProjectDirectory)
 }

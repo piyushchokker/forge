@@ -3,7 +3,6 @@ package design_test
 import (
 	"encoding/json"
 	"reflect"
-	"regexp"
 	"sort"
 	"testing"
 
@@ -31,12 +30,12 @@ func TestWorkflowSpecSchemaMatchesTheModel(t *testing.T) {
 	})
 	nodeDefinition := objectAt(t, definitions, "node")
 	assertPropertyNames(t, "node", nodeDefinition, []string{
-		"id", "kind", "block", "settings", "role", "goal", "backstory", "uses", "effects", "model", "prompt", "in", "out", "rules", "on_fail", "human",
+		"id", "kind", "block", "settings", "uses", "effects", "model", "prompt", "in", "out", "rules", "on_fail", "human",
 		"idempotency_key", "replay", "retry", "rate_limit", "timeout", "tools", "step_cap", "data_egress", "covers", "verify",
 	})
 	assertPropertyNames(t, "trigger", objectAt(t, definitions, "trigger"), []string{"type", "cron", "every", "tz"})
 	assertPropertyNames(t, "retry", objectAt(t, definitions, "retry"), []string{"on", "max", "backoff", "respect_retry_after"})
-	assertPropertyNames(t, "human", objectAt(t, definitions, "human"), []string{"when", "channel", "timeout", "policy", "shows"})
+	assertPropertyNames(t, "human", objectAt(t, definitions, "human"), []string{"when", "channel", "timeout"})
 	assertPropertyNames(t, "verify", objectAt(t, definitions, "verify"), []string{
 		"fixtures", "assert", "eval_set", "rubric", "thresholds", "contract_tests", "mutants", "k",
 	})
@@ -67,7 +66,7 @@ func TestWorkflowSpecSchemaSaysWhatTheTypeScriptCompilerAccepts(t *testing.T) {
 		expected any
 	}{
 		{"in binding", objectAt(t, nodeProperties, "in")["additionalProperties"],
-			map[string]any{"type": "string", "pattern": `^[a-z][a-z0-9_]*\.out(?:\.[A-Za-z_][A-Za-z0-9_]*)+(?:\?)?$|^[a-z][a-z0-9_]*\.out$`}},
+			map[string]any{"type": "string", "pattern": `^[a-z][a-z0-9_]*\.out(\.[A-Za-z_][A-Za-z0-9_]*)?$`}},
 		{"idempotency_key", nodeProperties["idempotency_key"],
 			map[string]any{"type": "string", "pattern": `^(` + partPattern + `|sha256\(\s*` + partPattern + `(\s*,\s*` + partPattern + `)*\s*\))$`}},
 		{"on_fail", nodeProperties["on_fail"], map[string]any{"type": "string", "pattern": `^(stop|route\([a-z][a-z0-9_]*\))$`}},
@@ -87,58 +86,6 @@ func TestWorkflowSpecSchemaSaysWhatTheTypeScriptCompilerAccepts(t *testing.T) {
 			t.Errorf("%s: expected %v, got %v", check.name, check.expected, check.actual)
 		}
 	}
-}
-
-// T4: both published schemas accept an optional binding like send.out.error? and refuse draft.out?.
-func TestOutputSchemasAcceptOptionalBindings(t *testing.T) {
-	for name, schemaJSON := range map[string][]byte{
-		"workflow spec":    assets.WorkflowSpecSchemaJSON,
-		"variant proposal": assets.VariantProposalSchemaJSON,
-	} {
-		t.Run(name, func(t *testing.T) {
-			var schema map[string]any
-			requireNoErrorInSchemaTest(t, json.Unmarshal(schemaJSON, &schema))
-			var pattern string
-			if name == "workflow spec" {
-				node := objectAt(t, objectAt(t, schema, "$defs"), "node")
-				pattern = objectAt(t, objectAt(t, node, "properties"), "in")["additionalProperties"].(map[string]any)["pattern"].(string)
-			} else {
-				pattern = findInPattern(schema)
-			}
-			if pattern == "" {
-				t.Fatalf("%s schema has no input binding pattern", name)
-			}
-			re := regexp.MustCompile(pattern)
-			for _, good := range []string{"send.out", "send.out.error", "send.out.error?"} {
-				if !re.MatchString(good) {
-					t.Errorf("%s pattern refuses %q", name, good)
-				}
-			}
-			if re.MatchString("send.out?") {
-				t.Errorf("%s pattern accepts send.out?", name)
-			}
-		})
-	}
-}
-
-func findInPattern(value any) string {
-	typed, ok := value.(map[string]any)
-	if !ok {
-		return ""
-	}
-	if in, ok := typed["in"].(map[string]any); ok {
-		if props, ok := in["additionalProperties"].(map[string]any); ok {
-			if pattern, ok := props["pattern"].(string); ok {
-				return pattern
-			}
-		}
-	}
-	for _, child := range typed {
-		if found := findInPattern(child); found != "" {
-			return found
-		}
-	}
-	return ""
 }
 
 // schemaConditionFor returns the "then" of the node's allOf entry whose "if" names the property and value

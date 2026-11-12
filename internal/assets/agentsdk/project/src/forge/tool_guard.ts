@@ -53,20 +53,16 @@ export function createToolGuard(
     return { allow: true, reason: "" };
   }
 
-  // decide answers one call; the same tool use id gets the same answer and is counted once. The SDK's internal
-  // StructuredOutput tool is the requested structured answer, not a tool step, so it is allowed and not counted.
+  // decide answers one call; the same tool use id gets the same answer and is counted once.
   function decide(toolName: string, input: unknown, toolUseId: string): ToolGuardDecision {
     const hasToolUseId = typeof toolUseId === "string" && toolUseId !== "";
     const earlierDecision = hasToolUseId ? decisionsByToolUseId.get(toolUseId) : undefined;
     if (earlierDecision !== undefined) {
       return earlierDecision;
     }
-    const isStructuredAnswer = toolName === "StructuredOutput" && definition.output_schema !== undefined;
-    const decision = isStructuredAnswer ? { allow: true, reason: "" } : decideFresh(toolName, input);
+    const decision = decideFresh(toolName, input);
     if (decision.allow) {
-      if (!isStructuredAnswer) {
-        allowedCount += 1;
-      }
+      allowedCount += 1;
     } else {
       deniedCount += 1;
     }

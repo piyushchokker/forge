@@ -40,34 +40,19 @@ func guardDifferentLetters(leftLetter string, rightLetter string) error {
 	return nil
 }
 
-// guardVariantPickable refuses a variant that failed lint or still has an unoverridden reviewer block.
+// guardVariantPickable refuses a variant that failed lint (D08). Review, cost and score never block a pick.
 func guardVariantPickable(variant designmodels.DesignVariant) error {
-	if !variant.Lint.Passed {
-		return designerrors.NewErrVariantNotPickable(variant.Record.Letter, variant.Lint.ErrorCount)
+	if variant.Lint.Passed {
+		return nil
 	}
-	if variantBlocked(variant) {
-		return designerrors.NewErrVariantBlockedByReview(variant.Record.Letter, len(blockFindings(variant.Review)))
-	}
-	return nil
+	return designerrors.NewErrVariantNotPickable(variant.Record.Letter, variant.Lint.ErrorCount)
 }
 
-// guardSomeVariantPassesLint refuses when no variant passed lint, before asking about a reviewer block.
-func guardSomeVariantPassesLint(variants []designmodels.DesignVariant) error {
-	letters := []string{}
-	for _, variant := range variants {
-		if variant.Lint.Passed {
-			return nil
-		}
-		letters = append(letters, variant.Record.Letter)
-	}
-	return designerrors.NewErrNoPickableVariant(letters)
-}
-
-// guardSomeVariantPickable refuses to ask the pick question when no variant can be picked (R19).
+// guardSomeVariantPickable refuses to ask the pick question when no variant passed lint (R19).
 func guardSomeVariantPickable(variants []designmodels.DesignVariant) error {
 	letters := []string{}
 	for _, variant := range variants {
-		if variantPickable(variant) {
+		if variant.Lint.Passed {
 			return nil
 		}
 		letters = append(letters, variant.Record.Letter)

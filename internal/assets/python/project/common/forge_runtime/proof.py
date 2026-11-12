@@ -9,13 +9,10 @@ import os
 import shutil
 import tempfile
 
-from .approvals import approval_file_path, decide_approval
 from .errors import WorkflowError
-from .files import new_run_id
+from .files import compact_json
 from .llm_client import LlmResponse
-from .tracing import run_trace_path
-
-_FRAMEWORK_NAMES = {"crewai": "CrewAI", "langgraph": "LangGraph", "agent-sdk": "Agent SDK", "python": "Python", "typescript": "TypeScript", "n8n": "n8n"}
+from .node_context import RunOptions
 
 
 class _ProofClock:
@@ -38,6 +35,7 @@ class _ProofConnectorForNode:
                 self.answers = list(answers_by_name[key])
                 break
         if self.answers is None:
+            # Also look for keys whose prefix is "<connector>." or "<name>."
             for key in sorted(answers_by_name):
                 if key.endswith("." + name) or key.startswith(name + "."):
                     self.answers = list(answers_by_name[key])
@@ -93,52 +91,7 @@ class _ProofLlm:
         returns = answer.get("returns", {})
         if not isinstance(returns, dict):
             returns = {"text": str(returns), "json": None}
-        text = returns.get("text", "")
-        json_value = returns.get("json")
-        if json_value is None and isinstance(returns.get("json"), dict):
-            json_value = returns["json"]
-        if "json" in returns and returns["json"] is not None:
-            json_value = returns["json"]
-        return LlmResponse(text, json_value, "proof-model", "end_turn", 0, 0)
-
-
-class _ProofEffectGate:
-    """Captures simulated writes, counts send attempts, and refuses sends when the case asks for it."""
-
-    def __init__(self, inner, sends, refusal):
-        self.inner = inner
-        self.sends = sends
-        self.refusal = refusal
-
-    def perform(self, request):
-        if request.get("effects") in ("write", "external_write"):
-            payload = request.get("payload") if isinstance(request.get("payload"), dict) else {}
-            send = {
-                "node_id": request.get("node_id", ""),
-                "connector": request.get("connector", ""),
-                "operation": request.get("operation", ""),
-                "payload": payload,
-                "refused": isinstance(self.refusal, dict),
-            }
-            self.sends.append(send)
-            if isinstance(self.refusal, dict):
-                raise WorkflowError(
-                    self.refusal.get("code", "send_failed"), request.get("node_id", "send"), self.refusal.get("message", "send refused")
-                )
-        return self.inner.perform(request)
-
-
-class _ProofFetcher:
-    def __init__(self, feeds):
-        self.feeds = feeds if isinstance(feeds, dict) else {}
-
-    def __call__(self, url, options):
-        response = self.feeds.get(url, self.feeds.get("*"))
-        if response is None:
-            raise RuntimeError(f"no proof fixture for {url}")
-        if isinstance(response, dict) and isinstance(response.get("fails"), dict):
-            raise RuntimeError(response["fails"].get("message", "fixture failed"))
-        return response or {"status": 200, "headers": {}, "body": ""}
+        return LlmResponse(returns.get("text", ""), returns.get("json"), "proof-model", "end_turn", 0, 0)
 
 
 def _parse_now(text):
@@ -147,261 +100,53 @@ def _parse_now(text):
     return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
-def _read_outputs(state_directory, run_id):
-    folder = os.path.join(state_directory, "runs", run_id, "outputs")
-    outputs = {}
-    if not os.path.isdir(folder):
-        return outputs
-    for name in sorted(os.listdir(folder)):
-        if not name.endswith(".json"):
-            continue
-        try:
-            with open(os.path.join(folder, name), encoding="utf-8") as handle:
-                outputs[name[:-5]] = json.load(handle)
-        except (OSError, ValueError):
-            continue
-    return outputs
-
-
-def _count_failure_logs(state_directory):
-    path = os.path.join(state_directory, "logs", "failures.log")
-    if not os.path.isfile(path):
-        return 0
-    with open(path, encoding="utf-8") as handle:
-        return len([line for line in handle.read().splitlines() if line.strip()])
-
-
-def _approval_decision(answers):
-    approval = answers.get("approval")
-    if isinstance(approval, str):
-        return lambda _question: approval
-    if isinstance(approval, dict):
-        return lambda question: approval.get(question.get("node_id") or question.get("nodeId"), "approved")
-    return lambda _question: "approved"
-
-
-def _run_specs(case):
-    runs = case.get("runs")
-    if isinstance(runs, list) and runs:
-        return runs
-    return [{"run_id": case.get("run_id"), "now": case.get("now")}]
-
-
-def _has_approval_step(workflow):
-    for definition in workflow.nodes.values():
-        if definition.get("kind") == "human" or definition.get("block") == "approval.ask":
-            return True
-    return False
-
-
-def _approval_answer_is_approved(answers):
-    approval = answers.get("approval")
-    if approval is None:
-        return True
-    if isinstance(approval, str):
-        return approval == "approved"
-    if isinstance(approval, dict):
-        return all(value == "approved" for value in approval.values())
-    return False
-
-
-def _should_resume_for_langgraph(framework, workflow, answers, run_specs):
-    return (
-        framework == "langgraph"
-        and len(run_specs) == 1
-        and _has_approval_step(workflow)
-        and _approval_answer_is_approved(answers)
-    )
-
-
-def _read_trace_lines(state_directory, run_id):
-    path = run_trace_path(state_directory, run_id)
-    if not os.path.isfile(path):
-        return []
-    with open(path, encoding="utf-8") as handle:
-        return [json.loads(line) for line in handle.read().splitlines() if line.strip()]
-
-
-def _approve_pending_entries(state_directory, run_id, clock):
-    path = approval_file_path(state_directory, run_id)
-    if not os.path.isfile(path):
-        return []
-    with open(path, encoding="utf-8") as handle:
-        stored = json.load(handle)
-    approved = []
-    for entry in stored.get("entries", []):
-        if entry.get("status") != "pending":
-            continue
-        decide_approval(path, run_id, entry["node_id"], "approved", "proof", clock)
-        approved.append(entry["node_id"])
-    return approved
-
-
-def _unique_span_nodes(spans):
-    ran, skipped = [], []
-    for span in spans:
-        node_id = span.get("node_id")
-        if not node_id:
-            continue
-        if span.get("status") == "skipped":
-            if node_id not in skipped:
-                skipped.append(node_id)
-        elif node_id not in ran:
-            ran.append(node_id)
-    return ran, skipped
-
-
 def run_proof(project_directory, orchestrator, case_path):
-    """Runs the workflow once per case run with the case's fakes and returns (summary line, exit code)."""
+    """Runs the workflow once with the case's fakes and returns (summary line, exit code)."""
     with open(case_path, encoding="utf-8") as handle:
         case = json.load(handle)
     if case.get("schema_version") != 1:
         raise WorkflowError("proof_case_invalid", "proof", "proof case must have schema_version 1")
-    framework = orchestrator.FRAMEWORK
-    if not getattr(orchestrator, "framework_available", lambda: True)():
-        display = _FRAMEWORK_NAMES.get(framework, framework)
-        reason = f"not done: {display} is not installed"
-        line = {
-            "schema_version": 1, "case_id": case.get("id", ""), "framework": framework, "framework_steps": 0,
-            "agents": [], "tokens": 0,
-            "status": "not_done", "error_code": "framework_not_installed", "reason": reason,
-            "nodes_run": 0, "nodes_skipped": 0, "sends": [], "failure_logs": 0, "runs": [],
-        }
-        return line, 0
+    clock = _ProofClock(_parse_now(case.get("now")))
     answers = case.get("answers") or {}
-    from .workflow import check_workflow, load_workflow, require_prompt_files
-    from .entrypoint import run_once
+    from .workflow import check_workflow, load_node_bodies, load_workflow, require_prompt_files
+    from .idempotency_store import IdempotencyStore, idempotency_store_path
+    from .tracing import run_trace_path
+    from .files import new_run_id
     from .fixture_runtime import SimulatedEffectGate
 
     workflow = load_workflow(project_directory)
-    check_workflow(workflow, framework)
-    require_prompt_files(workflow, project_directory)
-    environment = case.get("environment") or {}
-    state_directory = tempfile.mkdtemp(prefix="forge-proof-")
-    sends = []
-    runs = []
+    connectors = _ProofConnectors(answers.get("connectors") or {}, workflow, case.get("sample_stubs") is True)
     model_answers = []
     for key in sorted((answers.get("models") or {}).keys()):
         model_answers.extend(answers["models"][key])
-    refusal = None
-    if isinstance(answers.get("email"), dict):
-        refusal = answers["email"]
-        if isinstance(refusal.get("fails"), dict):
-            refusal = refusal["fails"]
-    if not isinstance(refusal, dict) and answers.get("refuse_sends") is True:
-        refusal = {"code": "send_failed", "message": "the email was refused"}
-    failure_logs = 0
-    framework_metrics = {"framework_steps": 0, "agents": [], "tokens": 0}
-    last_branches = {}
-    last_conditional_routes = {}
-    any_resumed = False
-    last_rerun_steps = []
+    check_workflow(workflow, orchestrator.FRAMEWORK)
+    require_prompt_files(workflow, project_directory)
+    bodies = load_node_bodies(workflow, project_directory)
+    environment = case.get("environment") or {}
+    state_directory = tempfile.mkdtemp(prefix="forge-proof-")
     try:
-        for spec in _run_specs(case):
-            for key in ("graph_nodes", "graph_edges", "branches", "conditional_routes"):
-                framework_metrics.pop(key, None)
-            moment = _parse_now(spec.get("now") or case.get("now"))
-            clock = _ProofClock(moment)
-            run_id = spec.get("run_id") or case.get("run_id") or new_run_id(moment)
-            connectors = _ProofConnectors(answers.get("connectors") or {}, workflow, case.get("sample_stubs") is True)
-            proof_environment = dict(environment)
-            proof_environment["FORGE_DIR"] = state_directory
-            stub_nodes = case.get("stub_nodes")
-
-            def run_attempt(run_sends, decide):
-                def proof_gate_factory(run_workflow, _connectors, clock, directory):
-                    inner_gate = SimulatedEffectGate(run_workflow, os.path.join(directory, "ledger.jsonl"), clock)
-                    return _ProofEffectGate(inner_gate, run_sends, refusal)
-
-                try:
-                    return run_once(
-                        project_directory, orchestrator, run_id=run_id, environment=proof_environment, clock=clock,
-                        llm_client=_ProofLlm(model_answers), connectors_registry=connectors,
-                        effect_gate_factory=proof_gate_factory,
-                        decide_approval=decide, fetch_text=_ProofFetcher(answers.get("feeds")),
-                        sample_stubs=case.get("sample_stubs") is True,
-                        stub_nodes=stub_nodes if isinstance(stub_nodes, list) else None,
-                        stub_outputs=case.get("stub_outputs") if isinstance(case.get("stub_outputs"), dict) else {},
-                        framework_metrics=framework_metrics,
-                    )
-                except Exception as error:  # noqa: BLE001 - a failed product run is reported as an outcome
-                    return {"status": "failed", "nodes_run": 0, "nodes_skipped": 0, "error_code": "uncaught_error", "message": str(error)}
-
-            run_sends = []
-            resumed_after_approval = False
-            rerun_steps = []
-            if _should_resume_for_langgraph(framework, workflow, answers, _run_specs(case)):
-                summary = run_attempt(run_sends, None)
-                if summary.get("status") == "waiting_approval":
-                    _approve_pending_entries(state_directory, run_id, clock)
-                    trace_before = _read_trace_lines(state_directory, run_id)
-                    second_sends = []
-                    summary = run_attempt(second_sends, None)
-                    trace_after = _read_trace_lines(state_directory, run_id)
-                    new_spans = trace_after[len(trace_before):]
-                    finished_before = {span["node_id"] for span in trace_before if span.get("status") == "ok"}
-                    rerun_steps = []
-                    for span in new_spans:
-                        if span.get("status") != "skipped" and span.get("node_id") in finished_before and span["node_id"] not in rerun_steps:
-                            rerun_steps.append(span["node_id"])
-                    run_sends = run_sends + second_sends
-                    resumed_after_approval = True
-                    trace_all = trace_after
-                    ran_nodes, skipped_nodes = _unique_span_nodes(trace_all)
-                    summary = dict(summary, nodes_run=len(ran_nodes), nodes_skipped=len(skipped_nodes))
-            else:
-                summary = run_attempt(run_sends, _approval_decision(answers))
-            sends.extend(run_sends)
-            outputs = _read_outputs(state_directory, run_id)
-            run_line = {
-                "run_id": run_id, "status": summary.get("status"), "nodes_run": summary.get("nodes_run", 0),
-                "nodes_skipped": summary.get("nodes_skipped", 0), "outputs": outputs,
-                "sends": run_sends,
-            }
-            if summary.get("failed_node") is not None:
-                run_line["failed_node"] = summary.get("failed_node")
-            if summary.get("error_code") is not None:
-                run_line["error_code"] = summary.get("error_code")
-            if framework == "langgraph":
-                last_branches = {
-                    node_id: list(targets)
-                    for node_id, targets in (framework_metrics.get("branches") or {}).items()
-                }
-                last_conditional_routes = {
-                    node_id: list(targets)
-                    for node_id, targets in (framework_metrics.get("conditional_routes") or {}).items()
-                }
-                any_resumed = any_resumed or resumed_after_approval
-                last_rerun_steps = rerun_steps
-                run_line["branches"] = last_branches
-                run_line["conditional_routes"] = last_conditional_routes
-                run_line["resumed_after_approval"] = resumed_after_approval
-                run_line["rerun_steps"] = rerun_steps
-            runs.append(run_line)
-        failure_logs = _count_failure_logs(state_directory)
+        run_id = case.get("run_id") or new_run_id(clock.now())
+        options = RunOptions(
+            run_id=run_id, clock=clock, state_directory=state_directory, project_directory=project_directory,
+            version=workflow.version, llm=_ProofLlm(model_answers), connectors=connectors,
+            effect_gate=SimulatedEffectGate(workflow, os.path.join(state_directory, "ledger.jsonl"), clock),
+            idempotency_store=IdempotencyStore(idempotency_store_path(state_directory), clock),
+            seed_base=run_id, trace_file=run_trace_path(state_directory, run_id), framework=orchestrator.FRAMEWORK,
+            bodies=bodies, environment=environment, sample_stubs=case.get("sample_stubs") is True,
+            mode="simulate", decide_approval=lambda _question: "approved",
+        )
+        summary = orchestrator.run(workflow, options)
     finally:
         shutil.rmtree(state_directory, ignore_errors=True)
-    last = runs[-1] if runs else {"status": "failed", "nodes_run": 0, "nodes_skipped": 0}
-    status = "succeeded" if runs and all(run.get("status") == "succeeded" for run in runs) else "failed"
     line = {
-        "schema_version": 1, "case_id": case.get("id", ""), "framework": framework,
-        "framework_steps": framework_metrics.get("framework_steps", 0),
-        "agents": framework_metrics.get("agents", []), "tokens": framework_metrics.get("tokens", 0),
-        "status": status, "nodes_run": last.get("nodes_run", 0), "nodes_skipped": last.get("nodes_skipped", 0),
-        "sends": sends, "failure_logs": failure_logs, "runs": runs,
-        "outputs": last.get("outputs", {}),
+        "schema_version": 1, "case_id": case.get("id", ""), "framework": orchestrator.FRAMEWORK,
+        "status": summary.get("status"), "nodes_run": summary.get("nodes_run", 0),
+        "nodes_skipped": summary.get("nodes_skipped", 0), "framework_steps": 0,
     }
-    if framework == "langgraph":
-        line["graph_nodes"] = [str(node_id) for node_id in framework_metrics.get("graph_nodes", [])]
-        line["graph_edges"] = [list(edge) for edge in framework_metrics.get("graph_edges", [])]
-        line["branches"] = last_branches
-        line["conditional_routes"] = last_conditional_routes
-        line["resumed_after_approval"] = any_resumed
-        line["rerun_steps"] = last_rerun_steps
-    if last.get("failed_node") is not None:
-        line["failed_node"] = last.get("failed_node")
-    if last.get("error_code") is not None:
-        line["error_code"] = last.get("error_code")
+    if summary.get("failed_node") is not None:
+        line["failed_node"] = summary.get("failed_node")
+    if summary.get("error_code") is not None:
+        line["error_code"] = summary.get("error_code")
     expect = case.get("expect") or {}
-    failed = any(line.get(field) != value and last.get(field) != value for field, value in expect.items())
+    failed = any(summary.get(field) != value for field, value in expect.items())
     return line, (1 if failed else 0)

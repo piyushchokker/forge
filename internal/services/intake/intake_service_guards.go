@@ -34,14 +34,6 @@ const (
 	intakeTimezoneReason = "must be an IANA time zone such as Europe/Berlin"
 )
 
-// Shared slot specificity words and simple slot answers.
-const (
-	slotSpecificSource   = "source"
-	slotSpecificSchedule = "schedule"
-	slotAnswerUpdates    = "updates"
-	slotAnswerOnlyMe     = "only_me"
-)
-
 // minIntakeEvidenceLength is the fewest runes a prefill's evidence may have.
 const minIntakeEvidenceLength = 3
 
@@ -374,8 +366,7 @@ func criterionNumbersAreProved(criterionText string, evidence string, trigger in
 	return true
 }
 
-// numberDerivesFromSchedule says whether the number equals the schedule's fire count for the criterion's period.
-// Numbers written in the schedule expression do not prove a criterion: "every 2 hours" fires 12 times a day.
+// numberDerivesFromSchedule says whether the number comes from the schedule expression or its fire count.
 func numberDerivesFromSchedule(number string, criterionText string, trigger intakemodels.IntentTrigger, now time.Time) bool {
 	expression := strings.TrimSpace(trigger.Every)
 	if expression == "" {
@@ -385,6 +376,10 @@ func numberDerivesFromSchedule(number string, criterionText string, trigger inta
 		return false
 	}
 	period, hasPeriod := criterionSchedulePeriod(criterionText)
+	if criterionHasScheduleContext(criterionText) &&
+		shared.IsOneOf(number, criterionNumberPattern.FindAllString(normalizeIntakeEvidence(expression), -1)) {
+		return true
+	}
 	if !hasPeriod {
 		return false
 	}
@@ -404,6 +399,19 @@ func numberDerivesFromSchedule(number string, criterionText string, trigger inta
 	return cron.CountFireTimes(schedule, time.UTC, from, until) == value
 }
 
+// criterionHasScheduleContext says whether the criterion talks about time or frequency, so a number from the schedule
+// expression can prove it.
+func criterionHasScheduleContext(criterionText string) bool {
+	lower := strings.ToLower(criterionText)
+	if strings.Contains(lower, ":") {
+		return true
+	}
+	if _, hasPeriod := criterionSchedulePeriod(criterionText); hasPeriod {
+		return true
+	}
+	return shared.HasAnyText(lower, []string{"every ", "per ", "each ", "within ", "by "})
+}
+
 // criterionSchedulePeriod reads an explicit period from the criterion text; without one, a fire count proves nothing.
 func criterionSchedulePeriod(criterionText string) (time.Duration, bool) {
 	lower := strings.ToLower(criterionText)
@@ -420,17 +428,6 @@ func criterionSchedulePeriod(criterionText string) (time.Duration, bool) {
 	return 0, false
 }
 
-// isForgeCriterionNote reports whether the criterion with the id is a Forge note kept by an --answers run.
-// Such notes never block signing; an accepted Forge criterion in an interactive run still does.
-func isForgeCriterionNote(criteria []intakemodels.SuccessCriterion, id string) bool {
-	for _, criterion := range criteria {
-		if criterion.ID == id {
-			return criterion.Origin == intakemodels.CriterionOriginForge && criterion.Note
-		}
-	}
-	return false
-}
-
 // collectSigningProblems lists everything that stops the intent from being signed (spec S29 §4.4):
 // the S04 rules, the untestable criteria, then the required slots that are still open.
 func (service *intakeService) collectSigningProblems(intent *intakemodels.IntentContract, recipe *intakemodels.Recipe) []string {
@@ -440,9 +437,6 @@ func (service *intakeService) collectSigningProblems(intent *intakemodels.Intent
 		problems = append(problems, problem.Path+": "+problem.Message)
 	}
 	for _, untestable := range service.dependencies.SlotEngine.FindUntestableCriteria(unsigned) {
-		if isForgeCriterionNote(unsigned.SuccessCriteria, untestable.ID) {
-			continue
-		}
 		problem := "success_criteria " + untestable.ID + ": " + untestable.Reason
 		if !shared.IsOneOf(problem, problems) {
 			problems = append(problems, problem)
@@ -554,7 +548,7 @@ var intakeURLPattern = regexp.MustCompile(`https?://[^\s)]+`)
 // genericSourcePhrases are answers that name no real source.
 var genericSourcePhrases = []string{
 	"news feed", "feed", "the internet", "internet", "my data", "data", "the web", "web", "online",
-	"news", "my news", slotAnswerUpdates, "my updates", "information", "my information", "content", "my content",
+	"news", "my news", "updates", "my updates", "information", "my information", "content", "my content",
 	"email", "my email", "emails", "my emails", "the news", "stuff", "things", "search", "query",
 	"google news", "news updates", "email updates", "rss feed", "atom feed", "my feed", "the feed",
 	"search the internet", "internet search", "search online", "online search",
@@ -570,7 +564,7 @@ var placeholderSourceMarkers = []string{
 var genericSourceWords = map[string]bool{
 	"the": true, "my": true, "a": true, "an": true, "of": true, "from": true, "for": true, "me": true,
 	"news": true, "feed": true, "feeds": true, "data": true, "internet": true, "web": true, "online": true,
-	"new": true, "stuff": true, "things": true, slotAnswerUpdates: true, "update": true, "content": true,
+	"new": true, "stuff": true, "things": true, "updates": true, "update": true, "content": true,
 	"information": true, "some": true, "all": true, "daily": true, "hourly": true, "latest": true,
 	"google": true, "search": true, "query": true, "look": true, "up": true, "topic": true, "address": true,
 	"suggest": true, "three": true, "give": true, "value": true, "mean": true, "checked": true, "yet": true,
@@ -591,11 +585,11 @@ var namedSourceSystems = []string{
 // IsSpecificValue says whether an answer passes the named specificity check (source, recipient or schedule).
 func IsSpecificValue(check string, value string) bool {
 	switch check {
-	case slotSpecificSource:
+	case "source":
 		return isSpecificSource(value)
 	case "recipient":
 		return isSpecificRecipient(value)
-	case slotSpecificSchedule:
+	case "schedule":
 		return isSpecificSchedule(value)
 	}
 	return true
@@ -607,11 +601,17 @@ func isSpecificSource(value string) bool {
 	if text == "" {
 		return false
 	}
-	if isNoSourceAnswer(text) {
+	if text == "none" || text == "nothing" || text == "no input" || text == "no inputs" {
 		return true
 	}
-	if isGenericSourceAnswer(value) {
+	cleaned := strings.TrimSpace(strings.Trim(strings.ToLower(value), ".!?;:"))
+	if shared.IsOneOf(cleaned, genericSourcePhrases) {
 		return false
+	}
+	for _, marker := range placeholderSourceMarkers {
+		if strings.Contains(cleaned, marker) {
+			return false
+		}
 	}
 	if intakeURLPattern.MatchString(value) {
 		return true
@@ -620,60 +620,23 @@ func isSpecificSource(value string) bool {
 	if len(words) == 0 {
 		return false
 	}
-	return isSpecificSourceText(value, text, words)
-}
-
-// isNoSourceAnswer reports whether the answer says there is no input at all.
-func isNoSourceAnswer(text string) bool {
-	return text == "none" || text == "nothing" || text == "no input" || text == "no inputs"
-}
-
-// isGenericSourceAnswer reports whether the answer is a generic phrase or placeholder, not a real source.
-func isGenericSourceAnswer(value string) bool {
-	cleaned := strings.TrimSpace(strings.Trim(strings.ToLower(value), ".!?;:"))
-	if shared.IsOneOf(cleaned, genericSourcePhrases) {
-		return true
-	}
-	for _, marker := range placeholderSourceMarkers {
-		if strings.Contains(cleaned, marker) {
-			return true
-		}
-	}
-	return false
-}
-
-// isSpecificSourceText checks the remaining source shapes after generic answers are ruled out.
-func isSpecificSourceText(value string, text string, words []string) bool {
 	if strings.ContainsAny(value, `"“”`) {
 		return true
 	}
-	if containsAny(text, []string{"search", "query", "look up", "google news", "bing news"}) {
-		return true
+	for _, keyword := range []string{"search", "query", "look up", "google news", "bing news"} {
+		if strings.Contains(text, keyword) {
+			return true
+		}
 	}
-	if isEmailSearchSource(value, text) {
+	if strings.ContainsAny(text, " @") && intakeEmailPattern.MatchString(value) &&
+		(strings.Contains(text, "label") || strings.Contains(text, "folder") || strings.Contains(text, "inbox")) {
 		return true
 	}
 	if shared.HasAnyText(text, []string{"feed", "rss", "atom"}) {
 		return true
 	}
-	return namesSystemAndContent(text, words)
-}
-
-// isEmailSearchSource reports whether a label, folder or inbox search names an email source.
-func isEmailSearchSource(value string, text string) bool {
-	if !strings.ContainsAny(text, " @") || !intakeEmailPattern.MatchString(value) {
-		return false
-	}
-	return strings.Contains(text, "label") || strings.Contains(text, "folder") || strings.Contains(text, "inbox")
-}
-
-// namesSystemAndContent reports whether the answer names a known system and more than one meaningful word.
-func namesSystemAndContent(text string, words []string) bool {
-	if len(words) <= 1 {
-		return false
-	}
 	for _, system := range namedSourceSystems {
-		if strings.Contains(text, system) {
+		if strings.Contains(text, system) && len(words) > 1 {
 			return true
 		}
 	}
@@ -698,22 +661,26 @@ func isSpecificRecipient(value string) bool {
 	if text == "" || shared.IsOneOf(text, []string{"someone", "somebody", "anyone", "everyone", "people", "them", "others"}) {
 		return false
 	}
-	if containsAny(text, []string{"you give me", "you name", "the account owner", "a channel you", "an email address"}) {
-		return false
+	for _, marker := range []string{"you give me", "you name", "the account owner", "a channel you", "an email address"} {
+		if strings.Contains(text, marker) {
+			return false
+		}
 	}
 	if intakeEmailPattern.MatchString(value) {
 		return true
 	}
-	if containsAny(text, []string{"#", "channel", "slack", "discord", "telegram"}) || isRecipientOwnerReference(text) {
-		return true
+	for _, marker := range []string{"#", "channel", "slack", "discord", "telegram"} {
+		if strings.Contains(text, marker) {
+			return true
+		}
 	}
-	return containsAny(text, []string{"gmail", "inbox", "email", "mail", "slack", "sheet", "notion", "x.com", "twitter", "page", "draft", "message", "file", "log"})
-}
-
-// isRecipientOwnerReference reports whether the text names the account owner as recipient.
-func isRecipientOwnerReference(text string) bool {
 	for _, marker := range []string{"me", "myself", "my inbox", "my email", "my gmail", "owner"} {
 		if text == marker || strings.Contains(text, " "+marker) || strings.Contains(text, marker+" ") || strings.HasSuffix(text, "/"+marker) {
+			return true
+		}
+	}
+	for _, destination := range []string{"gmail", "inbox", "email", "mail", "slack", "sheet", "notion", "x.com", "twitter", "page", "draft", "message", "file", "log"} {
+		if strings.Contains(text, destination) {
 			return true
 		}
 	}
@@ -772,43 +739,30 @@ func convert12HourSchedule(schedule string) (string, bool) {
 		return "", false
 	}
 	hour, hourErr := strconv.Atoi(matches[2])
-	if hourErr != nil || hour < 1 || hour > 12 {
-		return "", false
+	minute := 0
+	if matches[3] != "" {
+		parsedMinute, minuteErr := strconv.Atoi(matches[3])
+		if minuteErr != nil {
+			return "", false
+		}
+		minute = parsedMinute
 	}
-	minute, minuteOK := parseScheduleMinute(matches[3])
-	if !minuteOK {
+	if hourErr != nil || hour < 1 || hour > 12 || minute < 0 || minute > 59 {
 		return "", false
 	}
 	period := strings.ToLower(matches[4])
-	return fmt.Sprintf("%s %02d:%02d", matches[1], to24Hour(hour, period), minute), true
-}
-
-// parseScheduleMinute reads an optional two-digit minute field, rejecting out-of-range values.
-func parseScheduleMinute(text string) (int, bool) {
-	if text == "" {
-		return 0, true
-	}
-	minute, err := strconv.Atoi(text)
-	if err != nil || minute < 0 || minute > 59 {
-		return 0, false
-	}
-	return minute, true
-}
-
-// to24Hour converts a 12-hour clock hour and an am/pm period to 24-hour time.
-func to24Hour(hour int, period string) int {
 	if period == "pm" && hour != 12 {
-		return hour + 12
+		hour += 12
 	}
 	if period == "am" && hour == 12 {
-		return 0
+		hour = 0
 	}
-	return hour
+	return fmt.Sprintf("%s %02d:%02d", matches[1], hour, minute), true
 }
 
 // isScheduleSlot says whether a slot holds a schedule answer that must be stored in canonical form.
 func isScheduleSlot(slot intakemodels.RecipeSlot) bool {
-	return slot.ID == slotSpecificSchedule || slot.Specific == slotSpecificSchedule
+	return slot.ID == "schedule" || slot.Specific == "schedule"
 }
 
 // normalizeScheduleSlotValue normalizes a valid schedule value; an invalid value stays as typed so it is refused.
@@ -859,7 +813,7 @@ func FollowUpDefaultOptions(slotID string) []string {
 		return []string{`Google News search for "AI news"`, `my Gmail inbox`, `https://news.google.com/rss/search?q=%22AI+agents%22`}
 	case "outputs":
 		return []string{`me`, `#alerts`, `me@example.com`}
-	case slotSpecificSchedule:
+	case "schedule":
 		return []string{`daily 09:00`, `every 1 hours`, `weekday 08:00`}
 	}
 	return []string{`yes`, `no`}
@@ -917,50 +871,32 @@ func FollowUpOptions(slotID string, modelOptions []string) []string {
 
 // knownFeedAddresses collects feed URLs from embedded blocks and recipes.
 func knownFeedAddresses() []string {
-	feeds := feedURLFromBlockFile()
-	feeds = append(feeds, feedURLsFromRecipes()...)
-	return feeds
-}
-
-// feedURLFromBlockFile reads the feed block's example URL when present.
-func feedURLFromBlockFile() []string {
-	feedBlock, err := fs.ReadFile(assets.BlockFiles, "blocks/feed.read/block.json")
-	if err != nil {
-		return []string{}
-	}
-	var block struct {
-		ExampleSettings map[string]any `json:"example_settings"`
-	}
-	if json.Unmarshal(feedBlock, &block) != nil {
-		return []string{}
-	}
-	feedURL, ok := block.ExampleSettings["url"].(string)
-	if !ok || feedURL == "" {
-		return []string{}
-	}
-	return []string{strings.TrimRight(feedURL, ".,;")}
-}
-
-// feedURLsFromRecipes walks the embedded recipe library and collects feed URLs.
-func feedURLsFromRecipes() []string {
 	feeds := []string{}
-	_ = fs.WalkDir(assets.RecipeFiles, assets.RecipeLibraryDirectory, appendRecipeFeedURLs(&feeds))
-	return feeds
-}
-
-// appendRecipeFeedURLs returns the walk callback that appends recipe feed URLs.
-func appendRecipeFeedURLs(feeds *[]string) fs.WalkDirFunc {
-	return func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr == nil && !entry.IsDir() {
-			data, readErr := fs.ReadFile(assets.RecipeFiles, path)
-			if readErr == nil {
-				for _, match := range intakeURLPattern.FindAllString(string(data), -1) {
-					*feeds = append(*feeds, strings.TrimRight(match, ".,;"))
-				}
+	feedBlock, err := fs.ReadFile(assets.BlockFiles, "blocks/feed.read/block.json")
+	if err == nil {
+		var block struct {
+			ExampleSettings map[string]any `json:"example_settings"`
+		}
+		if json.Unmarshal(feedBlock, &block) == nil {
+			if feedURL, ok := block.ExampleSettings["url"].(string); ok && feedURL != "" {
+				feeds = append(feeds, strings.TrimRight(feedURL, ".,;"))
 			}
 		}
-		return nil
 	}
+	_ = fs.WalkDir(assets.RecipeFiles, assets.RecipeLibraryDirectory, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		data, readErr := fs.ReadFile(assets.RecipeFiles, path)
+		if readErr != nil {
+			return nil
+		}
+		for _, match := range intakeURLPattern.FindAllString(string(data), -1) {
+			feeds = append(feeds, strings.TrimRight(match, ".,;"))
+		}
+		return nil
+	})
+	return feeds
 }
 
 // GuardWindowLongerThanInterval asks which meaning the user wants when a look-back window is much longer than
@@ -981,10 +917,10 @@ func GuardWindowLongerThanInterval(intent *intakemodels.IntentContract) *sharedm
 			intervalText, windowText),
 		Kind: sharedmodels.QuestionKindSingleChoice,
 		Options: []sharedmodels.QuestionOption{
-			{Value: slotAnswerUpdates, Label: slotAnswerUpdates, Description: "only new items each run"},
+			{Value: "updates", Label: "updates", Description: "only new items each run"},
 			{Value: "catch-up", Label: "catch-up", Description: "look back over the whole window each run"},
 		},
-		Default: slotAnswerUpdates, Recommended: slotAnswerUpdates,
+		Default: "updates", Recommended: "updates",
 	}
 }
 
@@ -1022,41 +958,31 @@ func intakeScheduleIntervalHours(trigger intakemodels.IntentTrigger) (float64, s
 	if expression == "" {
 		return 0, ""
 	}
-	schedule, err := parseScheduleForInterval(expression)
+	shorthand := normalizeScheduleText(expression)
+	schedule, err := cron.Parse(shorthand)
+	if err != nil {
+		schedule, err = cron.Parse(expression)
+	}
 	if err != nil || len(schedule.Hours) == 0 || len(schedule.Minutes) == 0 {
 		return 0, ""
 	}
 	if schedule.Form == cron.FormEveryMinutes || schedule.Form == cron.FormEveryHours {
-		if hours, isEveryInterval := everyIntervalHours(expression); isEveryInterval {
-			return hours, expression
+		lower := strings.ToLower(expression)
+		fields := strings.Fields(lower)
+		if len(fields) >= 3 {
+			amount, parseErr := strconv.ParseFloat(fields[1], 64)
+			if parseErr == nil {
+				if strings.HasPrefix(fields[2], "minute") {
+					return amount / 60, expression
+				}
+				return amount, expression
+			}
 		}
 	}
+	if len(schedule.Hours) == 0 {
+		return 0, ""
+	}
 	return float64(24 / len(schedule.Hours)), expression
-}
-
-// parseScheduleForInterval parses the shorthand form first, then the raw expression.
-func parseScheduleForInterval(expression string) (types.Schedule, error) {
-	schedule, err := cron.Parse(normalizeScheduleText(expression))
-	if err == nil {
-		return schedule, nil
-	}
-	return cron.Parse(expression)
-}
-
-// everyIntervalHours reads "every N minutes|hours" into hours.
-func everyIntervalHours(expression string) (float64, bool) {
-	fields := strings.Fields(strings.ToLower(expression))
-	if len(fields) < 3 {
-		return 0, false
-	}
-	amount, err := strconv.ParseFloat(fields[1], 64)
-	if err != nil {
-		return 0, false
-	}
-	if strings.HasPrefix(fields[2], "minute") {
-		return amount / 60, true
-	}
-	return amount, true
 }
 
 // GuardAutonomyAgainstWording asks when the chosen autonomy contradicts the goal's words.
@@ -1098,10 +1024,10 @@ func GuardRecipientOutsideOnlyMe(intent *intakemodels.IntentContract) *sharedmod
 		Text: fmt.Sprintf("You said only me, but the result goes to %q. Send only to you, or allow that recipient?", recipient.Value),
 		Kind: sharedmodels.QuestionKindSingleChoice,
 		Options: []sharedmodels.QuestionOption{
-			{Value: slotAnswerOnlyMe, Label: "send only to me"},
+			{Value: "only_me", Label: "send only to me"},
 			{Value: "allow", Label: "allow " + recipient.Value},
 		},
-		Default: slotAnswerOnlyMe, Recommended: slotAnswerOnlyMe,
+		Default: "only_me", Recommended: "only_me",
 	}
 }
 
@@ -1175,69 +1101,38 @@ func CheckFrameworkFit(ctx context.Context, framework string, goal string, pytho
 	warnings := []string{}
 	catalogue, catalogueErr := compiletargetdefs.DefaultBlockCatalogue()
 	lowerGoal := strings.ToLower(goal)
-	warnings = append(warnings, nonN8nFrameworkWarnings(framework, lowerGoal, catalogue, catalogueErr)...)
-	warnings = append(warnings, frameworkAIWarnings(framework, lowerGoal)...)
-	warnings = append(warnings, frameworkPythonWarnings(ctx, framework, pythonFinder)...)
-	warnings = append(warnings, frameworkN8nWarnings(framework, lookPath)...)
-	return warnings
-}
-
-// nonN8nFrameworkWarnings warns about webhooks and always-on goals outside n8n.
-func nonN8nFrameworkWarnings(framework string, lowerGoal string, catalogue compiletargetdefs.BlockCatalogue, catalogueErr error) []string {
-	if framework == intakemodels.FrameworkN8n {
-		return nil
-	}
-	warnings := []string{}
-	needsWebhook := containsAny(lowerGoal, []string{"webhook", "when someone", "when a form", "incoming", "waits for events", "wait for events", "triggered by"})
-	needsAlwaysOn := containsAny(lowerGoal, []string{"while my computer is off", "while the computer is off", "computer is off", "24/7", "always on", "while i sleep"})
-	if needsWebhook && (catalogueErr != nil || !catalogue.FrameworkSupports(framework, "trigger.webhook")) {
-		warnings = append(warnings, fmt.Sprintf("%s cannot wait for a web address (webhook) yet; trigger.webhook needs n8n or a schedule.", framework))
-	}
-	if needsAlwaysOn {
-		warnings = append(warnings, fmt.Sprintf("%s runs on this computer, so it cannot run while this computer is off.", framework))
-	}
-	return warnings
-}
-
-// frameworkAIWarnings warns when an AI framework would have no AI step to run.
-func frameworkAIWarnings(framework string, lowerGoal string) []string {
-	if framework != intakemodels.FrameworkCrewAI && framework != intakemodels.FrameworkAgentSDK {
-		return nil
-	}
-	if goalNeedsAI(lowerGoal) {
-		return nil
-	}
-	return []string{fmt.Sprintf("%s would do nothing here: no step of this request needs AI.", framework)}
-}
-
-// frameworkPythonWarnings warns when a Python framework has no fitting Python.
-func frameworkPythonWarnings(ctx context.Context, framework string, pythonFinder types.PythonFinder) []string {
-	if framework != intakemodels.FrameworkCrewAI && framework != intakemodels.FrameworkLangGraph {
-		return nil
-	}
-	if pythonFinder == nil {
-		return nil
-	}
-	_, err := pythonFinder.FindPythonFor(ctx, framework)
-	if err == nil {
-		return nil
-	}
-	return []string{fmt.Sprintf("%s needs a fitting Python; none was found: %s", framework, err.Error())}
-}
-
-// frameworkN8nWarnings warns when n8n is not installed.
-func frameworkN8nWarnings(framework string, lookPath func(string) (string, error)) []string {
 	if framework != intakemodels.FrameworkN8n {
-		return nil
+		needsWebhook := containsAny(lowerGoal, []string{"webhook", "when someone", "when a form", "incoming", "waits for events", "wait for events", "triggered by"})
+		needsAlwaysOn := containsAny(lowerGoal, []string{"while my computer is off", "while the computer is off", "computer is off", "24/7", "always on", "while i sleep"})
+		if needsWebhook && (catalogueErr != nil || !catalogue.FrameworkSupports(framework, "trigger.webhook")) {
+			warnings = append(warnings, fmt.Sprintf("%s cannot wait for a web address (webhook) yet; trigger.webhook needs n8n or a schedule.", framework))
+		}
+		if needsAlwaysOn {
+			warnings = append(warnings, fmt.Sprintf("%s runs on this computer, so it cannot run while this computer is off.", framework))
+		}
 	}
-	lookup := lookPath
-	if lookup == nil {
-		lookup = defaultLookPath
+	if framework == intakemodels.FrameworkCrewAI || framework == intakemodels.FrameworkAgentSDK {
+		if !goalNeedsAI(lowerGoal) {
+			warnings = append(warnings, fmt.Sprintf("%s would do nothing here: no step of this request needs AI.", framework))
+		}
 	}
-	if _, err := lookup("n8n"); err == nil {
-		return nil
+	if framework == intakemodels.FrameworkCrewAI || framework == intakemodels.FrameworkLangGraph {
+		if pythonFinder != nil {
+			if _, err := pythonFinder.FindPythonFor(ctx, framework); err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s needs a fitting Python; none was found: %s", framework, err.Error()))
+			}
+		}
 	}
-	return []string{"n8n was not found on this computer; Forge builds workflow.json without it, and forge simulate checks the import in Docker with the pinned n8n image."}
+	if framework == intakemodels.FrameworkN8n {
+		lookup := lookPath
+		if lookup == nil {
+			lookup = defaultLookPath
+		}
+		if _, err := lookup("n8n"); err != nil {
+			warnings = append(warnings, "n8n was not found on this computer; install n8n before the build.")
+		}
+	}
+	return warnings
 }
 
 // defaultLookPath is the real command lookup used when no lookup is injected.

@@ -226,15 +226,6 @@
         },
         "timeout": {
           "$ref": "#/$defs/duration"
-        },
-        "policy": {
-          "enum": [
-            "every_run",
-            "first_runs"
-          ]
-        },
-        "shows": {
-          "$ref": "#/$defs/stringList"
         }
       }
     },
@@ -376,15 +367,6 @@
         "settings": {
           "type": "object"
         },
-        "role": {
-          "type": "string"
-        },
-        "goal": {
-          "type": "string"
-        },
-        "backstory": {
-          "type": "string"
-        },
         "uses": {
           "type": "string"
         },
@@ -403,7 +385,7 @@
           },
           "additionalProperties": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]*\\.out(?:\\.[A-Za-z_][A-Za-z0-9_]*)+(?:\\?)?$|^[a-z][a-z0-9_]*\\.out$"
+            "pattern": "^[a-z][a-z0-9_]*\\.out(\\.[A-Za-z_][A-Za-z0-9_]*)?$"
           }
         },
         "out": {

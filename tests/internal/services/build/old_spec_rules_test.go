@@ -151,7 +151,7 @@ func TestSchemaNamesTheTargetNeverAcceptedStayErrorsForAnOldSpec(t *testing.T) {
 	}
 }
 
-func TestAgentSDKOnFailOfTheTriggerIsAcceptedOnTheEngine(t *testing.T) {
+func TestAgentSDKOnFailOfTheTriggerIsAWarningForAnOldSpecAndAnErrorForANewOne(t *testing.T) {
 	target := oneCheckAllTargets(t)[intakemodels.FrameworkAgentSDK]
 	for _, isOld := range []bool{true, false} {
 		t.Run(fmt.Sprintf("old=%v", isOld), func(t *testing.T) {
@@ -159,30 +159,30 @@ func TestAgentSDKOnFailOfTheTriggerIsAcceptedOnTheEngine(t *testing.T) {
 			if !isOld {
 				oldSpecWithTarget(spec, intakemodels.FrameworkAgentSDK)
 			}
-			spec.Nodes[0].OnFail = "stop"
+			spec.Nodes[0].OnFail = "tell the owner" // the trigger node
 
 			problems := target.CheckSpec(spec, agentSDKJobSearchIntent())
 
-			if len(problems) != 0 {
-				t.Errorf("expected stop on the trigger to be accepted, got %+v", problems)
+			oldSpecExpectOne(t, problems, "nodes[0].on_fail", isOld)
+			_, compileError := target.Compile(spec, agentSDKJobSearchIntent(), storage.NewMemoryFileStore())
+			if isOld && compileError != nil {
+				t.Errorf("an older spec must still build, got %v", compileError)
 			}
-			if _, compileError := target.Compile(spec, agentSDKJobSearchIntent(), storage.NewMemoryFileStore()); compileError != nil {
-				t.Errorf("expected the build to accept stop on the trigger, got %v", compileError)
+			if !isOld && compileError == nil {
+				t.Error("a new spec must be refused by the build")
 			}
 		})
 	}
 }
 
-func TestAgentSDKOnFailOfTheAgentIsAcceptedOnTheEngine(t *testing.T) {
+func TestAgentSDKOnFailOfTheAgentStaysAnErrorForAnOldSpec(t *testing.T) {
 	target := oneCheckAllTargets(t)[intakemodels.FrameworkAgentSDK]
 	spec := newAgentSDKJobSearchSpec()
 	spec.Nodes[1].OnFail = "stop"
 
 	problems := target.CheckSpec(spec, agentSDKJobSearchIntent())
 
-	if len(problems) != 0 {
-		t.Errorf("expected stop on the agent to be accepted, got %+v", problems)
-	}
+	oldSpecExpectOne(t, problems, "nodes[1].on_fail", false)
 }
 
 // 012 slice 8 review 2, R01: a node id over the length limit is a warning for an older spec, in the build check and in the

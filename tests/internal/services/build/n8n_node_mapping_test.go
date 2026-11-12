@@ -374,7 +374,7 @@ func TestN8nReportCarriesNotCarriedGuaranteesAndSecrets(t *testing.T) {
 
 	expectedGuaranteeNotes := []string{
 		"idempotency key not enforced: n8n does not de-duplicate, so a retried execution can repeat this write",
-		"retry policy carried over: retryOnFail and maxTries are set on the node",
+		"retry policy not carried over: set Retry On Fail in the node settings",
 		"rate limit research://claims/C7 not enforced by n8n",
 		"data egress list not enforced by n8n: api.x.com, a&b.example",
 	}
@@ -392,7 +392,7 @@ func TestN8nReportCarriesNotCarriedGuaranteesAndSecrets(t *testing.T) {
 		}
 	}
 	expectedSpecNotes := []string{
-		"Forge builds this n8n workflow directly; forge simulate checks its import and test copy in the pinned n8n container; Node L1-L4 verification does not run on n8n",
+		"Forge verification (L1-L4) covers the TypeScript target only; this n8n workflow is not verified by Forge",
 		"secret X_API_TOKEN: create an n8n credential for it; Forge writes no secret values",
 		"secret GOOGLE_SHEETS_TOKEN: create an n8n credential for it; Forge writes no secret values",
 		"no time zone in the spec or intent; n8n will use its instance time zone",
