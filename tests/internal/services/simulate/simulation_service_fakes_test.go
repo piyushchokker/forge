@@ -155,6 +155,11 @@ func (service *simulationFakeSpecService) GetSpec(path string) (*designmodels.Wo
 	return service.spec, service.getError
 }
 
+// SpecHash returns the fixed test hash used by the n8n fixture product.
+func (service *simulationFakeSpecService) SpecHash(*designmodels.WorkflowSpec) (string, error) {
+	return strings.Repeat("a", 64), nil
+}
+
 // simulationFakeIntentService returns a fixed intent or error.
 type simulationFakeIntentService struct {
 	types.IntentService
@@ -358,6 +363,8 @@ type simulationServiceFixture struct {
 	nodeRunner             *fakeSimulationNodeRunner
 	secretService          types.SecretEnvFileService // nil by default: the harness gets Forge's own environment
 	environmentCheck       types.ProductEnvironmentChecker
+	proofService           types.ProofService
+	n8nContainer           types.N8nContainerRunner
 	forgeStore             types.FileStore
 	projectStore           types.FileStore
 	eventSink              *testutil.RecordingEventSink
@@ -411,6 +418,9 @@ func (fixture *simulationServiceFixture) build() types.SimulationService {
 		EventSink:                 fixture.eventSink,
 		EventRunID:                func() string { return "run-simulate-progress" },
 		ProductEnvironmentChecker: fixture.environmentCheck,
+		ProofService:              fixture.proofService,
+		ProjectFileStore:          fixture.projectStore,
+		N8nContainer:              fixture.n8nContainer,
 	}
 	return simulate.NewSimulationService(dependencies, fixture.settings, logger, fixture.clock)
 }

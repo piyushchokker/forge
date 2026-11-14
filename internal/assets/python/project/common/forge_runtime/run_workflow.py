@@ -177,17 +177,25 @@ class WorkflowRun:
     def _run_one_node(self, node_id):
         definition = self.workflow.nodes[node_id]
         span = OpenSpan(self.options.run_id, node_id, self.workflow.version, self._inputs_for_span(definition), self.options.clock)
-        counting_client = CountingLlmClient(self.options.llm)
+        node_llm = self.options.llm
+        for_node = getattr(node_llm, "for_node", None)
+        if for_node is not None:
+            node_llm = for_node(node_id)
+        counting_client = CountingLlmClient(node_llm)
         try:
             inputs = resolve_inputs(definition, self.outputs)
             context = create_node_context(self.options, node_id, self.outputs, self._surroundings_for(definition))
             context.llm = counting_client
-            if getattr(self.options, "sample_stubs", False) and definition.get("kind") != "trigger":
+            stub_nodes = getattr(self.options, "stub_nodes", None)
+            should_stub = definition.get("kind") not in ("trigger", "human") and (
+                getattr(self.options, "sample_stubs", False)
+                or (stub_nodes is not None and node_id in stub_nodes)
+            )
+            if should_stub:
                 from .sample_data import stub_output_for
-                if definition.get("kind") == "human":
-                    output = inputs
-                else:
-                    output = stub_output_for(definition, self.workflow, self.options.clock.now())
+                output = stub_output_for(
+                    definition, self.workflow, self.options.clock.now(), getattr(self.options, "stub_outputs", None)
+                )
             else:
                 output = run_node(definition, context, inputs, self.options.bodies.get(node_id), self.workflow.schemas)
             require_output_shape(definition, context, output, self.workflow.schemas)

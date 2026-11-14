@@ -145,7 +145,9 @@ func waveFiveBuildDesignScript(t *testing.T, variantCBreaksLint bool) string {
 					"practice_says": "retry rate-limited posts later", "claim_ids": []string{"C7"}},
 			},
 		}),
-		waveFiveCoreEntry("architect", "design context · run", "context read", "sess-design-base", nil),
+		waveFiveCoreEntry("architect", "design context · run", "context read", "sess-design-base", map[string]any{
+			"blocks": []any{map[string]any{"id": "read_news", "block": "feed.read"}, map[string]any{"id": "log_news", "block": "log.write"}},
+		}),
 		waveFiveVariantEntry(t, "a", "simplest", "Approve every post", false),
 		waveFiveVariantEntry(t, "b", "cheapest", "Approve every post", false),
 		waveFiveVariantEntry(t, "c", "careful", "Approve every post", variantCBreaksLint),
@@ -155,8 +157,8 @@ func waveFiveBuildDesignScript(t *testing.T, variantCBreaksLint bool) string {
 		"rubric_contains": "", "materials_contains": "", "max_uses": 0,
 		"result": map[string]any{
 			"verdict": map[string]any{"findings": []any{map[string]any{
-				"severity": "minor", "node": "", "problem": "the summary does not mention the retry rule",
-				"fix": "name the retry rule in the summary"}}},
+				"severity": "minor", "category": "clarity", "node": "", "problem": "the summary does not mention the retry rule",
+				"fix": "name the retry rule in the summary", "evidence": "id: x-scheduled-posts"}}},
 			"model_family": "gpt", "fell_back": false, "usage": waveFiveUsage,
 		},
 	}}
@@ -212,6 +214,7 @@ func waveFiveFixtureSpec(t *testing.T, dropIdempotencyKey bool) *designmodels.Wo
 	if err != nil {
 		t.Fatalf("could not load the fixture spec: %v", err)
 	}
+	applyE2ELintCleanFixtureRules(spec)
 	if !dropIdempotencyKey {
 		return spec
 	}
@@ -221,6 +224,44 @@ func waveFiveFixtureSpec(t *testing.T, dropIdempotencyKey bool) *designmodels.Wo
 		}
 	}
 	return spec
+}
+
+// applyE2ELintCleanFixtureRules makes the old x-posting fixture satisfy the newer S05 lint rules (L0-10 concrete
+// source, L0-13 failure route, L0-14 good example) when the design service attaches the signed target. The old
+// spec file stays unchanged for the unit tests that compare it field by field.
+func applyE2ELintCleanFixtureRules(spec *designmodels.WorkflowSpec) {
+	for nodeIndex := range spec.Nodes {
+		node := &spec.Nodes[nodeIndex]
+		switch node.ID {
+		case "next_post":
+			// The old fixture predates blocks; keep its connector call but do not call it a block read step for
+			// the newer L0-10 rule, which asks new block-based designs to name their source in settings.
+			node.Effects = designmodels.NodeEffectNone
+		case "guard":
+			node.OnFail = "route(failure_log)"
+			if len(node.Verify.Fixtures) == 0 {
+				node.Verify.Fixtures = []string{"good_example"}
+			}
+		case "publish":
+			if node.In != nil && node.In["link"] == "draft.out.link" {
+				node.In["link"] = "draft.out.link?"
+			}
+		}
+	}
+	hasFailureLog := false
+	for _, node := range spec.Nodes {
+		if node.ID == "failure_log" {
+			hasFailureLog = true
+			break
+		}
+	}
+	if !hasFailureLog {
+		spec.Nodes = append(spec.Nodes, designmodels.SpecNode{
+			ID: "failure_log", Kind: designmodels.NodeKindAction,
+			Uses: "mcp:filesystem/write_log", Effects: designmodels.NodeEffectNone,
+		})
+		spec.Edges = append(spec.Edges, [2]string{"guard", "failure_log"})
+	}
 }
 
 // waveFiveWriteAnswers writes an answer file next to the project and returns its path.

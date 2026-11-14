@@ -22,6 +22,7 @@ import (
 	"harness_cli/internal/models/sharedmodels"
 	"harness_cli/internal/repositories/deployrepositories"
 	"harness_cli/internal/services/build"
+	"harness_cli/internal/services/intake"
 	"harness_cli/internal/services/shared"
 	"harness_cli/internal/storage"
 	"harness_cli/internal/testutil"
@@ -234,8 +235,8 @@ func TestPythonStrategyBuildsDirectlyWithTheBuilderAndTestsEachPart(t *testing.T
 			proofRequests = append(proofRequests, request)
 		}
 	}
-	if len(testNodeRequests) != 2 || len(proofRequests) != 2 {
-		t.Fatalf("expected two python test runs and two whole-workflow sample runs, got %d and %d (%+v)", len(testNodeRequests), len(proofRequests), pythonRunner.requests)
+	if len(testNodeRequests) != 2 || len(proofRequests) != 1+len(buildServiceXPostingSpec().Nodes) {
+		t.Fatalf("expected two python test runs and one preflight plus one sample run after every node, got %d and %d (%+v)", len(testNodeRequests), len(proofRequests), pythonRunner.requests)
 	}
 	for index, nodeID := range []string{"draft", "guard"} {
 		request := testNodeRequests[index]
@@ -272,27 +273,12 @@ func TestPythonStrategyStopsWhenAPartFailsItsSharedCases(t *testing.T) {
 	}
 }
 
-// T4: unfinished frameworks keep today's path and say "converted, not tested", never "tested".
-func TestUnfinishedFrameworksAreLabelledConvertedNotTested(t *testing.T) {
-	for _, framework := range []string{"crewai", "langgraph", "n8n", "agent-sdk"} {
+// T4: after slice 22 all six frameworks are built directly and tested; none is labelled converted, not tested.
+func TestEveryFrameworkIsBuiltDirectlyAndTested(t *testing.T) {
+	for _, framework := range intakemodels.FrameworkOptions() {
 		t.Run(framework, func(t *testing.T) {
-			fixture := newBuildServiceFixture(t, buildServiceXPostingSpec())
-			fixture.intentService.intent.Target = &sharedmodels.ProductTarget{Framework: framework, Hosting: sharedmodels.HostingThisComputer}
-			fixture.exportService.export = buildmodels.FrameworkExport{Framework: framework, Exported: true, Directory: "exports/" + framework, Files: 4, Checked: true}
-
-			result, err := directBuildRun(fixture, directBuildDependencies(fixture, nil, nil))
-
-			if err != nil {
-				t.Fatalf("expected the legacy path to pass, got %v", err)
-			}
-			if result.TestStatus != shared.TestStatusConverted || result.Export.TestStatus != shared.TestStatusConverted {
-				t.Errorf("expected converted, not tested on result and export, got %q and %q", result.TestStatus, result.Export.TestStatus)
-			}
-			if result.TestedFolder != "exports/"+framework || result.Export.TestedFolder != "exports/"+framework {
-				t.Errorf("expected tested folder exports/%s, got %q and %q", framework, result.TestedFolder, result.Export.TestedFolder)
-			}
-			if result.TestStatus == shared.TestStatusTested || result.Export.TestStatus == shared.TestStatusTested {
-				t.Error("an unfinished framework must never say tested")
+			if got := intake.FrameworkTestStatus(framework); got != shared.TestStatusTested {
+				t.Errorf("FrameworkTestStatus(%q) = %q, want %q", framework, got, shared.TestStatusTested)
 			}
 		})
 	}
@@ -360,13 +346,13 @@ func TestDirectBuildADRAndDocsArePresent(t *testing.T) {
 	}
 }
 
-// T6/T7: the demo design and every spec CheckSpec accepts compile for TypeScript and Python, and every framework
-// has the parts this branch owns: a strategy, a product program and its pinned version entry.
-func TestDemoAndAcceptedSpecsCompileForTypeScriptAndPython(t *testing.T) {
+// T6/T7: the demo design and every spec CheckSpec accepts compile for TypeScript, Python and CrewAI, and every
+// framework has the parts this branch owns: a strategy, a product program and its pinned version entry.
+func TestDemoAndAcceptedSpecsCompileForTypeScriptPythonAndCrewAI(t *testing.T) {
 	targets := oneCheckAllTargets(t)
 	specs := oneCheckExampleSpecs(t)
 	for name, spec := range specs {
-		for _, framework := range []string{intakemodels.FrameworkTypeScript, intakemodels.FrameworkPython} {
+		for _, framework := range []string{intakemodels.FrameworkTypeScript, intakemodels.FrameworkPython, intakemodels.FrameworkCrewAI} {
 			frameworkSpec := oldSpecWithTarget(spec, framework)
 			if len(targets[framework].CheckSpec(frameworkSpec, testutil.NewXPostingIntent())) > 0 {
 				continue // CheckSpec refuses it for this framework, so Compile must refuse it too (tested elsewhere)
@@ -381,6 +367,9 @@ func TestDemoAndAcceptedSpecsCompileForTypeScriptAndPython(t *testing.T) {
 	}
 	if _, err := targets[intakemodels.FrameworkPython].Compile(oldSpecWithTarget(newXPostingCompileSpec(), intakemodels.FrameworkPython), testutil.NewXPostingIntent(), storage.NewMemoryFileStore()); err != nil {
 		t.Errorf("demo x-posting design must compile for Python: %v", err)
+	}
+	if _, err := targets[intakemodels.FrameworkCrewAI].Compile(oldSpecWithTarget(newXPostingCompileSpec(), intakemodels.FrameworkCrewAI), testutil.NewXPostingIntent(), storage.NewMemoryFileStore()); err != nil {
+		t.Errorf("demo x-posting design must compile for CrewAI: %v", err)
 	}
 	versions := readFrameworkVersions(t)
 	fixture := newBuildServiceFixture(t, buildServiceXPostingSpec())
@@ -399,9 +388,9 @@ func TestDemoAndAcceptedSpecsCompileForTypeScriptAndPython(t *testing.T) {
 	checklists := map[string][]checklistPart{
 		"typescript": {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 16"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
 		"python":     {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 16"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
-		"n8n":        {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 19"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
-		"crewai":     {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 20"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
-		"langgraph":  {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 21"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
+		"n8n":        {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", true, ""}, {"block writers", true, ""}, {"framework page", true, ""}, {"one bench request", false, "slice 9"}},
+		"crewai":     {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", true, ""}, {"block writers", true, ""}, {"framework page", true, ""}, {"one bench request", false, "slice 9"}},
+		"langgraph":  {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", true, ""}, {"block writers", true, ""}, {"framework page", true, ""}, {"one bench request", false, "slice 9"}},
 		"agent-sdk":  {{"name in FrameworkOptions", true, ""}, {"build strategy", true, ""}, {"product program", true, ""}, {"pinned version", true, ""}, {"detector", false, "slice 5"}, {"block writers", false, "slice 22"}, {"framework page", false, "slice 16"}, {"one bench request", false, "slice 9"}},
 	}
 	for _, framework := range intakemodels.FrameworkOptions() {
@@ -599,12 +588,12 @@ func TestTypeScriptStrategyFollowsTheWholeWorkflowBuildOrder(t *testing.T) {
 	compileFirst := indexOf("Compile")
 	preflight := indexOf("SampleRun sample-preflight")
 	firstBuilder := indexOf("Run ")
-	afterBuild := indexOf("SampleRun sample-after-build")
-	lastNodeTest := -1
-	for index, call := range order {
-		if strings.HasPrefix(call, "RunNodeTests ") {
-			lastNodeTest = index
-		}
+	if compileFirst < 0 || preflight <= compileFirst || firstBuilder <= preflight {
+		t.Errorf("expected compile, preflight sample run, then builder, got %v", order)
+	}
+	generateTests := indexOf("GenerateNodeTests")
+	if generateTests < 0 || firstBuilder < 0 || generateTests >= firstBuilder {
+		t.Errorf("expected test generation before the first builder run, got %v", order)
 	}
 	secondCompile := -1
 	for index := compileFirst + 1; index < len(order); index++ {
@@ -613,11 +602,30 @@ func TestTypeScriptStrategyFollowsTheWholeWorkflowBuildOrder(t *testing.T) {
 			break
 		}
 	}
-	if compileFirst < 0 || preflight <= compileFirst || firstBuilder <= preflight {
-		t.Errorf("expected compile, preflight sample run, then builder, got %v", order)
+	// After every finished node the whole workflow runs again with that step in place, in spec order. A node's L1
+	// tests run before the sample run that puts the real step in place.
+	previous := preflight
+	for _, nodeID := range []string{"next_post", "draft", "guard", "approve", "publish", "record"} {
+		afterNode := indexOf("SampleRun sample-after-" + nodeID)
+		if afterNode <= previous || (nodeID == "draft" && afterNode <= firstBuilder) {
+			t.Errorf("expected the sample run after %s after the previous step, got %v", nodeID, order)
+		}
+		if nodeID != "draft" {
+			testIndex := -1
+			for index, call := range order {
+				if call == "RunNodeTests "+nodeID {
+					testIndex = index
+					break
+				}
+			}
+			if testIndex < 0 || testIndex >= afterNode {
+				t.Errorf("expected RunNodeTests %s before SampleRun sample-after-%s, got %v", nodeID, nodeID, order)
+			}
+		}
+		previous = afterNode
 	}
-	if lastNodeTest < firstBuilder || afterBuild <= lastNodeTest || secondCompile <= afterBuild {
-		t.Errorf("expected builder tests, after-build sample run, then final compile, got %v", order)
+	if secondCompile <= previous {
+		t.Errorf("expected the final compile after the last after-step sample run, got %v", order)
 	}
 }
 
@@ -677,6 +685,45 @@ func TestNodeProductProofModeRunsTheSharedCase(t *testing.T) {
 	}
 }
 
+// F02: two runs where the first failed and the second succeeded report failed, not the last run's status.
+func TestNodeProductProofReportsFailedWhenAnEarlierRunFailed(t *testing.T) {
+	nodeCommand := typeScriptNodeCommandOrSkip(t)
+	targets := oneCheckAllTargets(t)
+	spec := &designmodels.WorkflowSpec{
+		Version: 1, ID: "node-proof-runs", Trigger: designmodels.SpecTrigger{Type: designmodels.SpecTriggerManual},
+		Nodes: []designmodels.SpecNode{
+			{ID: "start", Kind: designmodels.NodeKindTrigger},
+			{ID: "shape", Kind: designmodels.NodeKindTransform},
+		},
+		Edges: [][2]string{{"start", "shape"}},
+	}
+	project := t.TempDir()
+	if _, err := targets[intakemodels.FrameworkTypeScript].Compile(spec, testutil.NewXPostingIntent(), storage.NewLocalFileStore(project)); err != nil {
+		t.Fatalf("could not compile the TypeScript product: %v", err)
+	}
+	writeFileForTest(t, project, "src/nodes/shape/body.ts", `export async function body(_inputs: Record<string, unknown>, context: { runId: string }): Promise<unknown> {
+  if (context.runId.endsWith("000001")) {
+    throw new Error("first run fails");
+  }
+  return { ok: true };
+}
+`)
+	casePath := filepath.Join(project, "proof-runs.json")
+	writeFileForTest(t, project, "proof-runs.json", `{"schema_version":1,"id":"two-runs","runs":[{"run_id":"run-20270104T090000-000001","now":"2027-01-04T09:00:00Z"},{"run_id":"run-20270104T090001-000002","now":"2027-01-04T09:00:01Z"}]}`)
+	run := exec.CommandContext(context.Background(), nodeCommand, "src/main.ts", "--proof", casePath)
+	run.Dir = project
+	output, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("expected node --proof to exit 0 without expect, got %v\n%s", err, output)
+	}
+	if !strings.Contains(string(output), `"status":"failed"`) {
+		t.Errorf("expected top-level status failed when run 1 failed and run 2 succeeded, got %s", output)
+	}
+	if !strings.Contains(string(output), `"status":"succeeded"`) {
+		t.Errorf("expected the second run to be recorded as succeeded, got %s", output)
+	}
+}
+
 // S01-082: the Python strategy runs the whole workflow sample data before the builder and again after it.
 func TestPythonStrategyFollowsTheWholeWorkflowBuildOrder(t *testing.T) {
 	fixture := newBuildServiceFixture(t, buildServiceXPostingSpec())
@@ -690,17 +737,25 @@ func TestPythonStrategyFollowsTheWholeWorkflowBuildOrder(t *testing.T) {
 	if _, err := directBuildRun(fixture, directBuildDependencies(fixture, strategies, pythonRunner)); err != nil {
 		t.Fatalf("expected the python build to pass, got %v", err)
 	}
-	if len(pythonRunner.requests) != 4 {
-		t.Fatalf("expected preflight, two node tests and after-build runs, got %d", len(pythonRunner.requests))
+	expectedRequests := 1 + len(buildServiceXPostingSpec().Nodes) + 2
+	if len(pythonRunner.requests) != expectedRequests {
+		t.Fatalf("expected preflight, one sample run after each node and two node tests (%d runs), got %d", expectedRequests, len(pythonRunner.requests))
 	}
 	if !strings.Contains(pythonRunner.requests[0].Arguments[len(pythonRunner.requests[0].Arguments)-1], "preflight") {
 		t.Errorf("first python run must be the preflight sample run, got %v", pythonRunner.requests[0].Arguments)
 	}
-	if !containsArgument(pythonRunner.requests[1].Arguments, "--test-node") || !containsArgument(pythonRunner.requests[2].Arguments, "--test-node") {
-		t.Errorf("middle python runs must test each part, got %v and %v", pythonRunner.requests[1].Arguments, pythonRunner.requests[2].Arguments)
+	testNodeRuns := 0
+	for _, request := range pythonRunner.requests {
+		if containsArgument(request.Arguments, "--test-node") {
+			testNodeRuns++
+		}
 	}
-	if !strings.Contains(pythonRunner.requests[3].Arguments[len(pythonRunner.requests[3].Arguments)-1], "after-build") {
-		t.Errorf("last python run must be the after-build whole-workflow run, got %v", pythonRunner.requests[3].Arguments)
+	if testNodeRuns != 2 {
+		t.Errorf("expected two --test-node runs, got %d in %+v", testNodeRuns, pythonRunner.requests)
+	}
+	last := pythonRunner.requests[len(pythonRunner.requests)-1].Arguments
+	if !strings.Contains(last[len(last)-1], "after-record") {
+		t.Errorf("last python run must be the after-record whole-workflow run, got %v", pythonRunner.requests[len(pythonRunner.requests)-1].Arguments)
 	}
 }
 
@@ -761,11 +816,14 @@ func TestPythonStrategyRebuildsAMarkedBodyThatFailsSharedCases(t *testing.T) {
 	fixture.intentService.intent.Target = &sharedmodels.ProductTarget{Framework: "python", Hosting: sharedmodels.HostingThisComputer}
 	fixture.coreAdapter.answersByNode["guard"] = []buildServiceCoreAnswer{buildServiceAnswer(string(directBuildPythonAnswer(t,
 		"guard", "def body(inputs, context):\n    return {\"passed\": True, \"failures\": []}\n", "")), 0.3)}
-	if err := fixture.memoryStore.WriteFile("exports/python/nodes/draft_body.py", []byte("# forge:builder node=draft spec="+nodeBodyTestSpecHash+
+	spec := buildServiceXPostingSpec()
+	draftHash := build.NodeSpecHash(spec, spec.Nodes[1])
+	guardHash := build.NodeSpecHash(spec, spec.Nodes[2])
+	if err := fixture.memoryStore.WriteFile("exports/python/nodes/draft_body.py", []byte("# forge:builder node=draft spec="+draftHash+
 		"\ndef build_prompt(prompt_text, inputs):\n    return prompt_text\n")); err != nil {
 		t.Fatalf("could not mark draft: %v", err)
 	}
-	if err := fixture.memoryStore.WriteFile("exports/python/nodes/guard_body.py", []byte("# forge:builder node=guard spec="+nodeBodyTestSpecHash+
+	if err := fixture.memoryStore.WriteFile("exports/python/nodes/guard_body.py", []byte("# forge:builder node=guard spec="+guardHash+
 		"\ndef body(inputs, context):\n    return {\"passed\": False, \"failures\": [\"old\"]}\n")); err != nil {
 		t.Fatalf("could not mark guard: %v", err)
 	}

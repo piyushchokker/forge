@@ -20,7 +20,7 @@ from .node_context import RunOptions
 from .tracing import run_record_path, run_trace_path, write_run_record
 from .workflow import check_workflow, load_node_bodies, load_workflow, require_prompt_files
 
-USAGE_TEXT = "usage: python3 main.py --check | --test [--test-node <id>] | --proof <case> | --eval-node <id> --case <file> | --simulate --window <n>h|<n>d | --run-once [--run-id <id>]"
+USAGE_TEXT = "usage: python3 main.py --check | --test [--test-node <id>] | --proof <case> | --eval-node <id> --case <file> | --edge-test <case-file> | --simulate --window <n>h|<n>d | --run-once [--run-id <id>]"
 DEFAULT_STATE_FOLDER = ".forge"
 EXIT_SUCCEEDED = 0
 EXIT_FAILED = 1
@@ -59,6 +59,14 @@ def main(arguments, project_directory, orchestrator):
         if mode == "--eval-node":
             from .eval_node import run_eval_command
             return run_eval_command(arguments, project_directory, orchestrator)
+        if mode == "--edge-test":
+            if len(arguments) != 2 or arguments[1].startswith("-"):
+                sys.stderr.write(USAGE_TEXT + "\n")
+                return EXIT_USAGE
+            from .edge_case import run_edge_case
+            line, edge_exit = run_edge_case(project_directory, orchestrator, arguments[1])
+            print(compact_json(line), flush=True)
+            return edge_exit
         if mode == "--simulate":
             from .simulate import run_simulation_command
             return run_simulation_command(arguments[1:], project_directory, orchestrator)
@@ -92,8 +100,14 @@ def check_project(project_directory, orchestrator):
     return check_line
 
 
-def run_once(project_directory, orchestrator, run_id=None, environment=None, clock=None, connector_factory=None, llm_client=None):
-    """Runs the workflow once, live, and returns the run summary. Tests pass a fake clock, connectors and LLM."""
+def run_once(project_directory, orchestrator, run_id=None, environment=None, clock=None, connector_factory=None, llm_client=None,
+             connectors_registry=None, effect_gate_factory=None, fetch_text=None, resolve_host=None, decide_approval=None,
+             sample_stubs=False, stub_nodes=None, stub_outputs=None, framework_metrics=None):
+    """Runs the workflow once and returns the run summary. Tests and --proof pass a fake clock, connectors and LLM.
+
+    connectors_registry replaces the ConnectorRegistry; effect_gate_factory(workflow, connectors, clock, state_directory)
+    replaces the live effect gate and selects simulate mode; the remaining options configure a proof or test run.
+    """
     # 1. Read the settings of this run.
     environment = os.environ if environment is None else environment
     clock = clock or SystemClock()
@@ -107,9 +121,14 @@ def run_once(project_directory, orchestrator, run_id=None, environment=None, clo
     if not orchestrator.framework_available():
         return _framework_missing_summary(workflow, state_directory, run_id, clock, orchestrator.FRAMEWORK)
     # 4. Build the run's connectors, LLM client, effect gate and idempotency store.
-    connectors = ConnectorRegistry(project_directory, connector_factory)
+    connectors = connectors_registry or ConnectorRegistry(project_directory, connector_factory)
     if llm_client is None:
         llm_client = LazyLlmClient(lambda: build_llm_client(orchestrator, credentials_directory(state_directory, environment)))
+    mode = "live"
+    effect_gate = EffectGate(connectors)
+    if effect_gate_factory is not None:
+        mode = "simulate"
+        effect_gate = effect_gate_factory(workflow, connectors, clock, state_directory)
     options = RunOptions(
         run_id=run_id,
         clock=clock,
@@ -118,13 +137,21 @@ def run_once(project_directory, orchestrator, run_id=None, environment=None, clo
         version=workflow.version,
         llm=llm_client,
         connectors=connectors,
-        effect_gate=EffectGate(connectors),
+        effect_gate=effect_gate,
         idempotency_store=IdempotencyStore(idempotency_store_path(state_directory), clock),
         seed_base=run_id,
         trace_file=run_trace_path(state_directory, run_id),
         framework=orchestrator.FRAMEWORK,
         bodies=load_node_bodies(workflow, project_directory),
         environment=environment,
+        mode=mode,
+        decide_approval=decide_approval,
+        fetch_text=fetch_text,
+        resolve_host=resolve_host,
+        sample_stubs=sample_stubs,
+        stub_nodes=stub_nodes,
+        stub_outputs=stub_outputs,
+        framework_metrics=framework_metrics,
     )
     # 5. Let the orchestrator run the nodes, then stop every connector it started.
     try:
@@ -132,7 +159,8 @@ def run_once(project_directory, orchestrator, run_id=None, environment=None, clo
     except FrameworkNotInstalledError:
         return _framework_missing_summary(workflow, state_directory, run_id, clock, orchestrator.FRAMEWORK)
     finally:
-        connectors.close_all()
+        if connectors_registry is None:
+            connectors.close_all()
 
 
 def read_test_node_ids(mode, mode_arguments):

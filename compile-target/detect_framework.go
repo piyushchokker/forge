@@ -20,20 +20,22 @@ const ForgeWorkflowFile = "forge_workflow.json"
 
 // The other files a detector reads, relative to the product folder.
 const (
-	packageFile          = "package.json"
-	typeScriptMainFile   = "src/main.ts"
-	agentSDKStepFile     = "src/agent.ts"
-	agentSDKMainFile     = "src/main.ts"
-	agentSDKLoaderFile   = "src/forge/sdk_loader.ts"
-	pythonOrchestrator   = "orchestrator.py"
-	pythonRequirements   = "requirements.txt"
-	n8nWorkflowFile      = "workflow.json"
-	n8nFolder            = "n8n" // the n8n target writes into a folder of this name inside the product folder
-	sourceFolder         = "src"
-	agentSDKDependency   = "@anthropic-ai/claude-agent-sdk"
-	projectRootFolder    = "."
-	requirementsComment  = "#"
-	otherFrameworkReason = "%s says %q, not %q"
+	packageFile            = "package.json"
+	typeScriptMainFile     = "src/main.ts"
+	agentSDKStepFile       = "src/agent.ts"
+	agentSDKMainFile       = "src/main.ts"
+	agentSDKLoaderFile     = "src/forge/sdk_loader.ts"
+	agentSDKEngineStepFile = "src/forge/run_agent.ts"
+	agentSDKEngineBlocks   = "src/forge/blocks.ts"
+	pythonOrchestrator     = "orchestrator.py"
+	pythonRequirements     = "requirements.txt"
+	n8nWorkflowFile        = "workflow.json"
+	n8nFolder              = "n8n" // the n8n target writes into a folder of this name inside the product folder
+	sourceFolder           = "src"
+	agentSDKDependency     = "@anthropic-ai/claude-agent-sdk"
+	projectRootFolder      = "."
+	requirementsComment    = "#"
+	otherFrameworkReason   = "%s says %q, not %q"
 )
 
 // The two patterns read one line of a Python file without running it.
@@ -155,11 +157,22 @@ func (product productFolder) failedTypeScriptConditions() []failedCondition {
 }
 
 // failedAgentSDKConditions: the label in package.json, the SDK dependency, and a step file that holds code.
+// The old single-agent project has src/agent.ts and a single main; the Node engine product has the step runner
+// src/forge/run_agent.ts called by src/forge/blocks.ts.
 func (product productFolder) failedAgentSDKConditions() []failedCondition {
 	failed := product.failedLabelConditions(product.packageLabel(), intakemodels.FrameworkAgentSDK)
 	if _, hasAgentSDK := product.packageDocument.Dependencies[agentSDKDependency]; !hasAgentSDK {
 		failed = append(failed, failedCondition{reason: packageFile + " has no dependency " + agentSDKDependency})
 	}
+	if product.hasFile(agentSDKStepFile) || !product.hasFile("src/workflow.ts") {
+		return append(failed, product.failedSimpleAgentSDKStepConditions()...)
+	}
+	return append(failed, product.failedEngineAgentSDKStepConditions()...)
+}
+
+// failedSimpleAgentSDKStepConditions are the step conditions of the old single-agent project.
+func (product productFolder) failedSimpleAgentSDKStepConditions() []failedCondition {
+	failed := []failedCondition{}
 	switch {
 	case !product.hasFile(agentSDKStepFile):
 		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKStepFile + " is missing"})
@@ -168,8 +181,31 @@ func (product productFolder) failedAgentSDKConditions() []failedCondition {
 	case !agentDefinitionPattern.MatchString(blockCommentPattern.ReplaceAllString(product.readText(agentSDKStepFile), "")):
 		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKStepFile + " has no agent definition"})
 	}
-	if !strings.Contains(product.readText(agentSDKMainFile), "runAgentOnce(") {
+	if !strings.Contains(product.readText(agentSDKMainFile), "runAgentOnce(options)") {
 		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKMainFile + " does not run the agent"})
+	}
+	if !strings.Contains(product.readText(agentSDKLoaderFile), agentSDKDependency) {
+		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKLoaderFile + " does not load " + agentSDKDependency})
+	}
+	return failed
+}
+
+// failedEngineAgentSDKStepConditions are the step conditions of the Node engine Agent SDK product.
+func (product productFolder) failedEngineAgentSDKStepConditions() []failedCondition {
+	failed := []failedCondition{}
+	switch {
+	case !product.hasFile(agentSDKEngineStepFile):
+		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKEngineStepFile + " is missing"})
+	case !hasCodeLine(product.readText(agentSDKEngineStepFile)):
+		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKEngineStepFile + " has no step code"})
+	case !strings.Contains(product.readText(agentSDKEngineStepFile), "sdk.query("):
+		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKEngineStepFile + " does not call the SDK"})
+	}
+	switch {
+	case !product.hasFile(agentSDKEngineBlocks):
+		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKEngineBlocks + " is missing"})
+	case !strings.Contains(product.readText(agentSDKEngineBlocks), "runAgentStep("):
+		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKEngineBlocks + " does not call the step runner"})
 	}
 	if !strings.Contains(product.readText(agentSDKLoaderFile), agentSDKDependency) {
 		failed = append(failed, failedCondition{reason: "no step uses the Agent SDK: " + agentSDKLoaderFile + " does not load " + agentSDKDependency})
@@ -188,10 +224,79 @@ func (product productFolder) failedPythonConditions(framework string) []failedCo
 	if framework == intakemodels.FrameworkCrewAI && !workflow.hasAIStep() {
 		failed = append(failed, failedCondition{reason: ForgeWorkflowFile + " has no AI step for CrewAI"})
 	}
-	if framework == intakemodels.FrameworkLangGraph && !workflow.hasEdges() {
-		failed = append(failed, failedCondition{reason: ForgeWorkflowFile + " has no edges for the graph"})
+	if framework == intakemodels.FrameworkLangGraph {
+		if !workflow.hasEdges() {
+			failed = append(failed, failedCondition{reason: ForgeWorkflowFile + " has no edges for the graph"})
+		}
+		if !product.orchestratorBuildsGraphFromEdges() {
+			failed = append(failed, failedCondition{reason: pythonOrchestrator + " does not build the graph from the workflow edges"})
+		}
 	}
 	return failed
+}
+
+// orchestratorBuildsGraphFromEdges reports whether orchestrator.py reads workflow.edges and adds conditional
+// edges in executable code, so its graph comes from the design's edges rather than a straight-line run order.
+func (product productFolder) orchestratorBuildsGraphFromEdges() bool {
+	text := stripPythonCommentsAndStrings(product.readText(pythonOrchestrator))
+	return strings.Contains(text, "workflow.edges") && strings.Contains(text, "add_conditional_edges")
+}
+
+// stripPythonCommentsAndStrings removes comments, string literals and docstrings so a condition cannot pass on a
+// token that only appears in documentation or a comment. It is a small Python lexer, not a full parser.
+func stripPythonCommentsAndStrings(text string) string {
+	runes := []rune(text)
+	stripped := make([]rune, 0, len(runes))
+	for index := 0; index < len(runes); {
+		character := runes[index]
+		if character == '#' {
+			for index < len(runes) && runes[index] != '\n' {
+				stripped = append(stripped, ' ')
+				index++
+			}
+			continue
+		}
+		if character == '"' || character == '\'' {
+			quote := character
+			triple := index+2 < len(runes) && runes[index+1] == quote && runes[index+2] == quote
+			width := 1
+			if triple {
+				width = 3
+			}
+			for range width {
+				stripped = append(stripped, ' ')
+			}
+			index += width
+			for index < len(runes) {
+				if runes[index] == '\\' && index+1 < len(runes) {
+					stripped = append(stripped, ' ', ' ')
+					index += 2
+					continue
+				}
+				if triple {
+					if index+2 < len(runes) && runes[index] == quote && runes[index+1] == quote && runes[index+2] == quote {
+						stripped = append(stripped, ' ', ' ', ' ')
+						index += 3
+						break
+					}
+				} else if runes[index] == quote {
+					stripped = append(stripped, ' ')
+					index++
+					break
+				} else if runes[index] == '\n' {
+					stripped = append(stripped, '\n')
+					index++
+					break
+				}
+				stripped = append(stripped, ' ')
+				index++
+			}
+			continue
+		}
+		stripped = append(stripped, character)
+		index++
+	}
+	return string(stripped)
 }
 
 // failedRequirementConditions: plain Python installs neither framework; CrewAI and LangGraph install their own.

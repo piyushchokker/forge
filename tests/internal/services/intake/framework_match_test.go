@@ -159,6 +159,19 @@ func TestAFrameworkRunProofNeedsTheNameAndForSomeFrameworksStepsAboveZero(t *tes
 	}
 }
 
+// F7: a non-full scenario of a workflow may rightly run no AI step, and the check can say so without changing its count.
+func TestAFrameworkRunProofCanAllowZeroStepsForANonFullScenario(t *testing.T) {
+	for _, framework := range []string{"crewai", "langgraph", "agent-sdk"} {
+		proof := intake.FrameworkRunProof{PrintedFramework: framework, FrameworkSteps: 0, AllowZeroSteps: true}
+		if err := intake.CheckFrameworkRunProof(matchIntent(framework), proof); err != nil {
+			t.Errorf("%s: err = %v, want zero steps allowed", framework, err)
+		}
+		if proof.FrameworkSteps != 0 {
+			t.Errorf("%s: proof steps = %d, want unchanged 0", framework, proof.FrameworkSteps)
+		}
+	}
+}
+
 // everyFrameworkName lists the six names.
 func everyFrameworkName() []string { return intakemodels.FrameworkOptions() }
 
@@ -170,16 +183,11 @@ func otherThan(framework string) string {
 	return "python"
 }
 
-// Since slice 17 TypeScript and Python are built directly and tested; the other four frameworks still test the
-// TypeScript project and their text is "converted, not tested", never "tested".
-func TestOnlyTypeScriptAndPythonCountAsTestedUntilTheDirectBuilds(t *testing.T) {
+// After slices 17 and 19 to 22 all six frameworks are built directly and tested; none says "converted, not tested".
+func TestEveryFrameworkCountsAsTestedAfterDirectBuilds(t *testing.T) {
 	for _, framework := range everyFrameworkName() {
-		want := "converted, not tested"
-		if framework == "typescript" || framework == "python" {
-			want = "tested"
-		}
-		if got := intake.FrameworkTestStatus(framework); got != want {
-			t.Errorf("FrameworkTestStatus(%q) = %q, want %q", framework, got, want)
+		if got := intake.FrameworkTestStatus(framework); got != "tested" {
+			t.Errorf("FrameworkTestStatus(%q) = %q, want %q", framework, got, "tested")
 		}
 	}
 }
