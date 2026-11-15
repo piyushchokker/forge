@@ -133,6 +133,38 @@ func (store *MemoryFileStore) ListFiles(relativeDirectory string) ([]string, err
 	return files, nil
 }
 
+// ListDirectories returns the folders implied by saved files directly inside a folder as root-relative paths, sorted.
+// A missing folder gives an empty list.
+func (store *MemoryFileStore) ListDirectories(relativeDirectory string) ([]string, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+
+	directory := cleanPath(relativeDirectory)
+	if _, isFile := store.files[directory]; isFile {
+		return nil, ErrNotDirectory
+	}
+
+	prefix := folderPrefix(directory)
+	directories := map[string]bool{}
+	for key := range store.files {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		nameInsideFolder := strings.TrimPrefix(key, prefix)
+		separator := strings.Index(nameInsideFolder, "/")
+		if separator <= 0 {
+			continue
+		}
+		directories[path.Join(directory, nameInsideFolder[:separator])] = true
+	}
+	paths := []string{}
+	for directoryPath := range directories {
+		paths = append(paths, directoryPath)
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
 // DeleteFile removes one file. A missing file is not an error; a folder is refused.
 func (store *MemoryFileStore) DeleteFile(relativePath string) error {
 	store.mutex.Lock()
@@ -190,34 +222,6 @@ func (store *MemoryFileStore) DeleteFolder(relativeDirectory string) error {
 		}
 	}
 	return nil
-}
-
-// ListDirectories returns the folders directly inside relativeDirectory as root-relative paths, sorted.
-// A missing folder gives an empty list, and a path that names a file returns ErrNotDirectory.
-func (store *MemoryFileStore) ListDirectories(relativeDirectory string) ([]string, error) {
-	store.mutex.Lock()
-	defer store.mutex.Unlock()
-	directory := cleanPath(relativeDirectory)
-	if _, isFile := store.files[directory]; isFile {
-		return nil, ErrNotDirectory
-	}
-	prefix := folderPrefix(directory)
-	seen := map[string]bool{}
-	directories := []string{}
-	for key := range store.files {
-		if !strings.HasPrefix(key, prefix) {
-			continue
-		}
-		rest := strings.TrimPrefix(key, prefix)
-		name, _, nested := strings.Cut(rest, "/")
-		if !nested || name == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		directories = append(directories, path.Join(directory, name))
-	}
-	sort.Strings(directories)
-	return directories, nil
 }
 
 // ListAllFiles returns every saved file below relativeDirectory, recursively, in byte order.

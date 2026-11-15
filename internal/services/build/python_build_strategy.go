@@ -30,14 +30,15 @@ const (
 	pythonBuildRunTimeout  = 5 * time.Minute
 )
 
-// pythonBuildStrategy builds plain Python directly with the Python target and the builder.
+// pythonBuildStrategy builds one Python-family framework directly with its target and the builder.
 type pythonBuildStrategy struct {
-	service *buildService
+	service   *buildService
+	framework string
 }
 
-// Framework returns "python".
+// Framework returns "python", "crewai" or "langgraph".
 func (strategy *pythonBuildStrategy) Framework() string {
-	return intakemodels.FrameworkPython
+	return strategy.framework
 }
 
 // Build runs the direct Python build in the strategy order: check framework, compile, run (slice 18 adds the
@@ -45,7 +46,7 @@ func (strategy *pythonBuildStrategy) Framework() string {
 func (strategy *pythonBuildStrategy) Build(ctx context.Context, publicRun *types.BuildRun) (buildmodels.BuildResult, error) {
 	service := strategy.service
 	run := service.buildRunOf(publicRun)
-	framework := publicRun.Framework
+	framework := strategy.framework
 	// 1. Check the framework, that the profile allows every Python body path, and that a Python fits before spending.
 	writer, pythonProgram, err := service.preparePythonBuild(ctx, run, framework)
 	if err != nil {
@@ -66,8 +67,14 @@ func (strategy *pythonBuildStrategy) Build(ctx context.Context, publicRun *types
 	if err := service.runWholeWorkflowSample(ctx, run, framework, "preflight", allNodeIDs(run.spec)); err != nil {
 		return result, err
 	}
-	// 4. The builder writes every remaining part directly in Python, and each part is tested at once. After each
-	//    finished step the whole workflow runs again with that step real and the remaining steps stubbed.
+	// 4. Generate every node's L1 tests, so verify has its test index, then let the builder write every remaining
+	//    part directly in Python. Each part is tested at once; after each finished step the whole workflow runs
+	//    again with that step real and the remaining steps stubbed.
+	testFiles, err := service.generateBuildNodeTests(run.spec, run.testFileStore)
+	if err != nil {
+		return result, err
+	}
+	result.TestFiles = testFiles
 	finished := map[string]bool{}
 	if err := service.buildEveryPythonNode(ctx, run, &result, framework, writer, func(node designmodels.SpecNode) error {
 		finished[node.ID] = true
@@ -118,7 +125,7 @@ func (service *buildService) buildEveryPythonNode(ctx context.Context, run *buil
 		if ctx.Err() != nil {
 			return builderrors.NewErrBuildCancelled(ctx.Err())
 		}
-		if !definitions.NodeKindHasBody(node.Kind) {
+		if node.Block != "" || !definitions.NodeKindHasBody(node.Kind) {
 			result.Nodes[index].Action = buildmodels.NodeBuildTemplated
 		} else if err := service.buildOnePythonNode(ctx, run, writer, framework, node, &result.Nodes[index]); err != nil {
 			result.FailedNodeID = node.ID
@@ -138,7 +145,8 @@ func (service *buildService) buildEveryPythonNode(ctx context.Context, run *buil
 // buildOnePythonNode builds or reuses one Python body, then runs its shared cases. A marked body whose shared
 // cases fail is rebuilt with those failures quoted in the builder prompt.
 func (service *buildService) buildOnePythonNode(ctx context.Context, run *buildRun, writer *pythonBodyWriter, framework string, node designmodels.SpecNode, record *buildmodels.NodeBuildRecord) error {
-	currentBody, marked, err := writer.CurrentBody(node.ID, run.specHash)
+	nodeHash := NodeSpecHash(run.spec, node)
+	currentBody, marked, err := writer.CurrentBody(node.ID, nodeHash)
 	if err != nil {
 		return err
 	}
@@ -151,13 +159,13 @@ func (service *buildService) buildOnePythonNode(ctx context.Context, run *buildR
 			record.Action = buildmodels.NodeBuildReused
 			return nil
 		}
-		if err := service.writePythonBodyFromBuilder(ctx, run, writer, framework, node, currentBody, failures, record); err != nil {
+		if err := service.writePythonBodyFromBuilder(ctx, run, writer, framework, node, nodeHash, currentBody, failures, record); err != nil {
 			return err
 		}
 		record.Action = buildmodels.NodeBuildRebuilt
 		return service.testPythonNode(ctx, framework, run.productPythonProgram, node, record)
 	}
-	if err := service.writePythonBodyFromBuilder(ctx, run, writer, framework, node, currentBody, nil, record); err != nil {
+	if err := service.writePythonBodyFromBuilder(ctx, run, writer, framework, node, nodeHash, currentBody, nil, record); err != nil {
 		return err
 	}
 	record.Action = buildmodels.NodeBuildBuilt
@@ -165,7 +173,7 @@ func (service *buildService) buildOnePythonNode(ctx context.Context, run *buildR
 }
 
 // writePythonBodyFromBuilder asks the builder for one Python body and retries once with the answer problem.
-func (service *buildService) writePythonBodyFromBuilder(ctx context.Context, run *buildRun, writer *pythonBodyWriter, framework string, node designmodels.SpecNode, currentBody string, earlierFailures []sharedmodels.CheckFailure, record *buildmodels.NodeBuildRecord) error {
+func (service *buildService) writePythonBodyFromBuilder(ctx context.Context, run *buildRun, writer *pythonBodyWriter, framework string, node designmodels.SpecNode, nodeHash string, currentBody string, earlierFailures []sharedmodels.CheckFailure, record *buildmodels.NodeBuildRecord) error {
 	currentPrompt, err := writer.CurrentPrompt(node.ID)
 	if err != nil {
 		return err
@@ -187,7 +195,7 @@ func (service *buildService) writePythonBodyFromBuilder(ctx context.Context, run
 		service.logger.Error("the Python builder's answer is invalid twice", "node_id", node.ID, "reason", problem)
 		return builderrors.NewErrBuilderOutputInvalid(node.ID, problem)
 	}
-	writtenPaths, err := writer.WriteNodeBody(node, output, run.specHash)
+	writtenPaths, err := writer.WriteNodeBody(node, output, nodeHash)
 	if err != nil {
 		service.logger.Error("writing a Python node body failed", "node_id", node.ID, "error", err)
 		return err
@@ -252,7 +260,7 @@ func (service *buildService) runPythonNodeCases(ctx context.Context, framework s
 		Program:     pythonProgram,
 		Directory:   productDirectory,
 		Arguments:   []string{pythonEntryFile, pythonTestNodeFlag, node.ID},
-		Environment: service.pythonBuildEnvironment(),
+		Environment: service.pythonBuildEnvironment(framework),
 		Timeout:     pythonBuildRunTimeout,
 	})
 	if err != nil {
@@ -291,15 +299,24 @@ func (service *buildService) pythonProgramFor(ctx context.Context, framework str
 	return "", nil
 }
 
-// pythonBuildEnvironment is the scrubbed environment of a Python product run: no secrets, no PYTHONPATH and no .pyc.
-func (service *buildService) pythonBuildEnvironment() []string {
+// pythonBuildEnvironment is the scrubbed environment of a Python product run: no secrets, no PYTHONPATH, no .pyc and
+// CrewAI's storage inside the project (D87).
+func (service *buildService) pythonBuildEnvironment(framework string) []string {
 	environment := compiletarget.WithoutForeignPythonVariables(service.settings.PythonCheckEnvironment)
+	hasBytecodeFlag := false
 	for _, entry := range environment {
 		if strings.HasPrefix(entry, "PYTHONDONTWRITEBYTECODE=") {
-			return environment
+			hasBytecodeFlag = true
 		}
 	}
-	return append(environment, "PYTHONDONTWRITEBYTECODE=1")
+	if !hasBytecodeFlag {
+		environment = append(environment, "PYTHONDONTWRITEBYTECODE=1")
+	}
+	if framework != intakemodels.FrameworkCrewAI {
+		return environment
+	}
+	storage := filepath.Join(service.settings.ProjectDirectory, filepath.FromSlash(compiletarget.CrewAIStorageDirectory))
+	return append(environment, "CREWAI_STORAGE_DIR="+storage)
 }
 
 // writePythonSharedCases copies the shared node case files into the Python product under tests/fixtures, creating the
@@ -307,6 +324,9 @@ func (service *buildService) pythonBuildEnvironment() []string {
 func (service *buildService) writePythonSharedCases(run *buildRun, framework string) error {
 	productPrefix := compiletarget.ExportDirectoryOf(framework) + "/"
 	for _, node := range run.spec.Nodes {
+		if node.Block == "" && !definitions.NodeKindHasBody(node.Kind) {
+			continue
+		}
 		if err := service.writePythonCasesForNode(node, "cases", node.Verify.Fixtures, productPrefix); err != nil {
 			return err
 		}

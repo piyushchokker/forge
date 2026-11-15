@@ -40,7 +40,7 @@ func proofDemoSpec() *designmodels.WorkflowSpec {
 			{ID: "new_items", Kind: designmodels.NodeKindTransform, Block: "list.new_only", Settings: map[string]any{"key": "link"}, In: map[string]string{"items": "fetch_news.out.items"}},
 			{ID: "has_news", Kind: designmodels.NodeKindBranch, Block: "flow.condition", Settings: map[string]any{"field": "items", "not_equals": []any{}, "true_node": "write_summary", "false_node": "nothing_new"}, In: map[string]string{"items": "new_items.out.items"}},
 			{ID: "write_summary", Kind: designmodels.NodeKindLLM, Block: "text.write", Settings: map[string]any{"prompt": "Summarise the news items."}, In: map[string]string{"items": "new_items.out.items"}},
-			{ID: "ask", Kind: designmodels.NodeKindHuman, Block: "approval.ask", Settings: map[string]any{"channel": "cli", "message": "Send the news email?"}, In: map[string]string{"text": "write_summary.out.text"}},
+			{ID: "ask", Kind: designmodels.NodeKindHuman, Block: "approval.ask", Settings: map[string]any{"channel": "email:owner@example.com", "message": "Send the news email?"}, In: map[string]string{"text": "write_summary.out.text"}},
 			{ID: "send_email", Kind: designmodels.NodeKindAction, Block: "email.send", Settings: map[string]any{"to": "owner@example.com", "subject": "Daily news", "body": "{{ write_summary.out.text }}"}},
 			{ID: "nothing_new", Kind: designmodels.NodeKindAction, Block: "log.write", Settings: map[string]any{"message": "nothing new", "level": "info"}},
 		},
@@ -141,6 +141,10 @@ type proofSpecFake struct {
 
 func (fake *proofSpecFake) GetSpec(string) (*designmodels.WorkflowSpec, error) { return fake.spec, nil }
 
+func (fake *proofSpecFake) SpecHash(*designmodels.WorkflowSpec) (string, error) {
+	return strings.Repeat("a", 64), nil
+}
+
 type proofIntentFake struct {
 	types.IntentService
 	intent *intakemodels.IntentContract
@@ -183,7 +187,7 @@ func runDemoProof(t *testing.T, framework string) *verifymodels.ProofSheet {
 	project := compileProofProduct(t, framework)
 	pythonProgram := ""
 	runner := execNodeRunner{}
-	if framework == "python" {
+	if framework == "python" || framework == "crewai" || framework == "langgraph" {
 		pythonProgram = proofPythonCommandOrSkip(t)
 	} else {
 		runner.nodeCommand = proofNodeCommandOrSkip(t)
@@ -245,6 +249,75 @@ func TestDemoProofSheetsPassEveryRowExceptRealEmail(t *testing.T) {
 	}
 	if nodeSheet.FrameworkSteps != pythonSheet.FrameworkSteps {
 		t.Errorf("framework_steps differs between Node %d and Python %d", nodeSheet.FrameworkSteps, pythonSheet.FrameworkSteps)
+	}
+}
+
+// proofCrewAIInstalledOrSkip skips with the S06 wording when the real CrewAI package is missing.
+func proofCrewAIInstalledOrSkip(t *testing.T, command string) {
+	t.Helper()
+	output, err := exec.CommandContext(t.Context(), command, "-c", "import importlib.util; print(importlib.util.find_spec('crewai') is not None)").Output()
+	if err != nil || strings.TrimSpace(string(output)) != "True" {
+		t.Skip("not done: CrewAI is not installed")
+	}
+}
+
+// T5 (S06-071, S06-101): the demo workflow passes every proof sheet row except the real email in CrewAI, and the
+// proof proves the expected agent ran with tokens above 0. Without CrewAI installed the test is "not done", never
+// passed.
+func TestCrewAIDemoProofSheetPassesEveryRowExceptRealEmail(t *testing.T) {
+	command := proofPythonCommandOrSkip(t)
+	proofCrewAIInstalledOrSkip(t, command)
+	t.Setenv("FORGE_PYTHON_COMMAND", command)
+
+	sheet := runDemoProof(t, "crewai")
+
+	if sheet.Framework != "crewai" || sheet.FrameworkSteps <= 0 {
+		t.Errorf("expected CrewAI framework steps above 0, got %+v", sheet)
+	}
+	for _, row := range sheet.Rows {
+		if row.ID == verifymodels.ProofRowRealEmail {
+			if row.Status != verifymodels.ProofStatusNotDone || !strings.Contains(row.Detail, "send one test") {
+				t.Errorf("real email row must be not done: %+v", row)
+			}
+			continue
+		}
+		if row.Status != verifymodels.ProofStatusPassed {
+			t.Errorf("row %s (%s) should pass for CrewAI: %+v", row.ID, row.Label, row)
+		}
+	}
+}
+
+// proofLangGraphInstalledOrSkip skips with the S06 wording when the real LangGraph package is missing.
+func proofLangGraphInstalledOrSkip(t *testing.T, command string) {
+	t.Helper()
+	output, err := exec.CommandContext(t.Context(), command, "-c", "import importlib.util; print(importlib.util.find_spec('langgraph') is not None)").Output()
+	if err != nil || strings.TrimSpace(string(output)) != "True" {
+		t.Skip("not done: LangGraph is not installed")
+	}
+}
+
+// T4 (S06-071, S06-101): the demo workflow passes every proof sheet row except the real email in LangGraph, and the
+// proof uses the real package to take the expected branch and continue after approval without rerunning steps.
+func TestLangGraphDemoProofSheetPassesEveryRowExceptRealEmail(t *testing.T) {
+	command := proofPythonCommandOrSkip(t)
+	proofLangGraphInstalledOrSkip(t, command)
+	t.Setenv("FORGE_PYTHON_COMMAND", command)
+
+	sheet := runDemoProof(t, "langgraph")
+
+	if sheet.Framework != "langgraph" || sheet.FrameworkSteps <= 0 {
+		t.Errorf("expected LangGraph framework steps above 0, got %+v", sheet)
+	}
+	for _, row := range sheet.Rows {
+		if row.ID == verifymodels.ProofRowRealEmail {
+			if row.Status != verifymodels.ProofStatusNotDone || !strings.Contains(row.Detail, "send one test") {
+				t.Errorf("real email row must be not done: %+v", row)
+			}
+			continue
+		}
+		if row.Status != verifymodels.ProofStatusPassed {
+			t.Errorf("row %s (%s) should pass for LangGraph: %+v", row.ID, row.Label, row)
+		}
 	}
 }
 
