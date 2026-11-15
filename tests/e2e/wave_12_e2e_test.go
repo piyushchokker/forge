@@ -234,29 +234,29 @@ func TestExecNoResearchRunsToSimulate(t *testing.T) {
 	if simulateStatus := waveSevenPhaseStatus(t, workingDirectory, environment, "simulate"); simulateStatus != "passed" {
 		t.Errorf("expected simulate passed, got %q", simulateStatus)
 	}
-	waveTwelveRequireEmptyResearch(t, filepath.Join(workingDirectory, ".forge", "research"))
+	waveTwelveRequireEmptyResearch(t, workingDirectory)
 }
 
 // waveTwelveRequireEmptyResearch checks the no-research gap service's files: they exist, hold no steps and no gaps,
 // and no facet run left a page behind (S75 T40).
-func waveTwelveRequireEmptyResearch(t *testing.T, researchDirectory string) {
+func waveTwelveRequireEmptyResearch(t *testing.T, workingDirectory string) {
 	t.Helper()
 
 	var reference researchmodels.ReferenceWorkflow
-	if err := json.Unmarshal(waveTwelveReadFileOrFail(t, filepath.Join(researchDirectory, "reference.json")), &reference); err != nil {
+	if err := json.Unmarshal(readForgeFile(t, workingDirectory, "research/reference.json"), &reference); err != nil {
 		t.Fatalf("reference.json is not a reference workflow: %v", err)
 	}
 	if len(reference.Steps) != 0 {
 		t.Errorf("expected no reference steps, got %v", reference.Steps)
 	}
 	var gapList researchmodels.GapList
-	if err := json.Unmarshal(waveTwelveReadFileOrFail(t, filepath.Join(researchDirectory, "gaps.json")), &gapList); err != nil {
+	if err := json.Unmarshal(readForgeFile(t, workingDirectory, "research/gaps.json"), &gapList); err != nil {
 		t.Fatalf("gaps.json is not a gap list: %v", err)
 	}
 	if len(gapList.Gaps) != 0 {
 		t.Errorf("expected no gaps, got %v", gapList.Gaps)
 	}
-	if brief := string(waveTwelveReadFileOrFail(t, filepath.Join(researchDirectory, "brief.md"))); !strings.Contains(brief, "Research was skipped") {
+	if brief := string(readForgeFile(t, workingDirectory, "research/brief.md")); !strings.Contains(brief, "Research was skipped") {
 		t.Errorf("expected the empty brief, got %q", brief)
 	}
 }
@@ -285,7 +285,7 @@ func TestBenchABWithAblationIsNeverShipped(t *testing.T) {
 	workingDirectory := t.TempDir()
 	baselinePath := buildForgeBinary(t, t.TempDir())
 	candidatePath := buildForgeBinary(t, t.TempDir())
-	environment := scriptedWaveEightEnvironment(t, workingDirectory, waveNineBenchABScript(t))
+	environment := scriptedWaveEightEnvironment(t, workingDirectory, waveNineBenchPipelineScript(t))
 
 	_, errorOutput, exitCode := runForgeWithEnvironment(t, workingDirectory, environment, "bench", "ab",
 		"--baseline", baselinePath, "--candidate", candidatePath, "--filter", "job-search-agent", "--ablation", "l1-only", "--out", "out")
@@ -826,14 +826,14 @@ func TestDesignPickRefusesAVariantWhoseLlmNodeDeclaresNoEgress(t *testing.T) {
 	waveFiveRunExpecting(t, workingDirectory, environment, 0, "gaps", "decide", "--answers", gapsAnswers)
 	pickBAnswers := waveFiveWriteAnswers(t, workingDirectory, "design_answers.json", waveFiveDesignPickBAnswers)
 	waveFiveRunExpecting(t, workingDirectory, environment, 0, "design", "--variants", "3", "--answers", pickBAnswers)
-	recordBefore, _ := os.ReadFile(filepath.Join(workingDirectory, ".forge", "data_handling.json"))
+	recordBefore := readForgeFile(t, workingDirectory, "data_handling.json")
 
 	_, errorOutput, exitCode := runForgeWithEnvironment(t, workingDirectory, environment, "design", "pick", "c")
 
 	if exitCode != 6 {
 		t.Errorf("expected exit 6 for an undeclared egress, got %d: %s", exitCode, errorOutput)
 	}
-	recordAfter, _ := os.ReadFile(filepath.Join(workingDirectory, ".forge", "data_handling.json"))
+	recordAfter := readForgeFile(t, workingDirectory, "data_handling.json")
 	if !bytes.Equal(recordAfter, recordBefore) {
 		t.Error("expected the refused pick to leave the data handling record unchanged")
 	}
@@ -1014,8 +1014,8 @@ func TestBenchRunFilterRunsTheSupportTriageTasks(t *testing.T) {
 	if exitCode != 0 {
 		t.Errorf("expected exit 0, got %d", exitCode)
 	}
-	if strings.Join(waveTwelveSorted(taskNames), ",") != "support-auto-reply--agent-sdk,support-sla-alerts,support-ticket-triage--langgraph" {
-		t.Errorf("expected the three support task combinations, got %v", taskNames)
+	if strings.Join(waveTwelveSorted(taskNames), ",") != "support-auto-reply,support-sla-alerts,support-ticket-triage" {
+		t.Errorf("expected the three support tasks, got %v", taskNames)
 	}
 }
 
@@ -1032,8 +1032,7 @@ func waveTwelveSorted(names []string) []string {
 	return sortedNames
 }
 
-// S83 T15 (R01, R06; node, scripted core): lead_enrichment runs five tasks (including no-ai-crew and
-// webhook-lead-intake), outreach_email two, an unknown filter exits 3.
+// S83 T15 (R01, R06; node, scripted core): lead_enrichment runs three tasks, outreach_email two, an unknown filter exits 3.
 func TestBenchRunFilterRunsEveryNewCategory(t *testing.T) {
 	requireNodeForWaveTwelve(t)
 
@@ -1041,12 +1040,8 @@ func TestBenchRunFilterRunsEveryNewCategory(t *testing.T) {
 	outreachTasks, _ := waveTwelveBenchRunFilter(t, t.TempDir(), "outreach_email")
 	_, noMatchExit := waveTwelveBenchRunFilter(t, t.TempDir(), "no_such_category")
 
-	expectedLead := "lead-enrichment-sheet,lead-inbound-routing,lead-linkedin-scrape,no-ai-crew--crewai,webhook-lead-intake--n8n"
-	if got := strings.Join(waveTwelveSorted(leadTasks), ","); got != expectedLead {
-		t.Errorf("expected 5 lead_enrichment tasks %s, got %v", expectedLead, leadTasks)
-	}
-	if got := strings.Join(waveTwelveSorted(outreachTasks), ","); got != "cold-outreach-prospects,outreach-follow-up" {
-		t.Errorf("expected 2 outreach_email tasks, got %v", outreachTasks)
+	if len(leadTasks) != 3 || len(outreachTasks) != 2 {
+		t.Errorf("expected 3 lead_enrichment and 2 outreach_email tasks, got %v and %v", leadTasks, outreachTasks)
 	}
 	if noMatchExit != 3 {
 		t.Errorf("expected exit 3 for a filter with no match, got %d", noMatchExit)

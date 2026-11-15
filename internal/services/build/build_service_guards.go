@@ -38,7 +38,7 @@ type bodyPathWriter interface {
 // guardBuilderMayWriteEveryBody refuses the build when the allowlist misses a body or prompt path it would write (R04).
 func guardBuilderMayWriteEveryBody(writer bodyPathWriter, spec *designmodels.WorkflowSpec) error {
 	for _, node := range spec.Nodes {
-		if node.Block != "" || !NodeKindHasBody(node.Kind) {
+		if !NodeKindHasBody(node.Kind) {
 			continue
 		}
 		if _, err := writer.PathsFor(node); err != nil {

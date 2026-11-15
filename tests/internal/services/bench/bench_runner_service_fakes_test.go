@@ -16,7 +16,6 @@ import (
 	bench "harness_cli/internal/services/bench"
 	"harness_cli/internal/types"
 
-	"harness_cli/internal/apperrors/sharederrors"
 	"harness_cli/internal/models/benchmodels"
 	"harness_cli/internal/models/designmodels"
 	"harness_cli/internal/models/sharedmodels"
@@ -406,7 +405,7 @@ func newBenchRunnerFixture(t *testing.T, tasks ...benchmodels.BenchTask) *benchR
 		},
 		runContext:       runContext,
 		cancelRunContext: cancelRunContext,
-		loginService:     &testutil.FakeLoginService{Err: sharederrors.NewErrNotLoggedIn(benchRunnerForgeDirectory)},
+		loginService:     testutil.LoggedInLoginService(),
 		taskCredentials:  &benchTaskCredentialsStores{Stores: map[string]*storage.MemoryFileStore{}},
 	}
 	return fixture

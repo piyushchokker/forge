@@ -64,8 +64,7 @@ type FrameworkEvidenceSource interface {
 // FrameworkRunProof is what a running product reports: the framework it prints and how many steps used it.
 type FrameworkRunProof struct {
 	PrintedFramework string
-	FrameworkSteps   int  // 0 or missing: not proven
-	AllowZeroSteps   bool // a non-full scenario may rightly run no AI step
+	FrameworkSteps   int // 0 or missing: not proven
 }
 
 // FrameworkStages lists every stage the framework check runs at, in pipeline order.
@@ -138,7 +137,7 @@ func CheckFrameworkRunProof(intent *intakemodels.IntentContract, proof Framework
 	if err := CheckFrameworkMatch(intent, []FrameworkEvidence{printed}); err != nil {
 		return err
 	}
-	if !frameworkMustBeUsedByAStep(printed.Framework) || proof.FrameworkSteps > 0 || proof.AllowZeroSteps {
+	if !frameworkMustBeUsedByAStep(printed.Framework) || proof.FrameworkSteps > 0 {
 		return nil
 	}
 	return sharederrors.NewErrFrameworkNotProven([]sharederrors.FrameworkProblem{

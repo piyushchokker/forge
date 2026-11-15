@@ -523,7 +523,7 @@ func contributionNodeRules(node designmodels.SpecNode, intent *intakemodels.Inte
 func BuildContributionTask(taskID string, request requests.BenchContributeRequest, intent *intakemodels.IntentContract,
 	fixture *monitormodels.RegressionFixture, oracle benchmodels.BenchStateOracle, anonymizer *Anonymizer) *benchmodels.BenchTask {
 	return &benchmodels.BenchTask{
-		SchemaVersion: benchmodels.LegacyBenchTaskSchemaVersion,
+		SchemaVersion: benchmodels.CurrentBenchTaskSchemaVersion,
 		ID:            taskID,
 		Request:       anonymizer.AnonymizeText(intent.Goal),
 		Category:      request.Category,

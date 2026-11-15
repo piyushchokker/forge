@@ -2,7 +2,7 @@
 
 `forge build` generated this folder directly in Python for your workflow. It runs the same nodes with the same
 rules (retries, write-once idempotency, approvals, run records and traces). Forge builds, tests, verifies and
-simulates this product directly when you picked python, crewai or langgraph.
+simulates this product directly when you picked python (crewai and langgraph become direct in later slices).
 
 ## Run it
 
@@ -13,7 +13,6 @@ cp connectors.example.json connectors.json     # then fill in how to start each 
 .venv/bin/python main.py --check               # loads everything; prints one JSON line
 .venv/bin/python main.py --test                # runs the shared node cases in tests/fixtures
 .venv/bin/python main.py --eval-node <id> --case <file>   # evaluates one node (verify)
-.venv/bin/python main.py --edge-test <case>    # runs one shared edge case (verify L2)
 .venv/bin/python main.py --simulate --window 7d --project . # simulates the workflow (verify L3)
 .venv/bin/python main.py --proof <case>        # runs one shared proof case
 FORGE_DIR=/path/to/project/.forge .venv/bin/python main.py --run-once
@@ -28,10 +27,10 @@ Exit codes: 0 succeeded, 3 waiting for an approval (`forge approve`, then run ag
 
 | Path | What it is |
 |---|---|
-| `main.py` | the entry point (`--check`, `--test`, `--proof`, `--eval-node`, `--edge-test`, `--simulate`, `--run-once`) |
+| `main.py` | the entry point (`--check`, `--test`, `--proof`, `--eval-node`, `--simulate`, `--run-once`) |
 | `requirements.txt` | the packages this project needs, at the versions Forge tested |
 | `.venv/` | this project's own Python and packages; stays on this computer (`.gitignore`) |
-| `orchestrator.py` | how this framework runs the nodes (plain loop, CrewAI or a real LangGraph StateGraph built from `forge_workflow.json` edges) |
+| `orchestrator.py` | how this framework runs the nodes (plain loop, CrewAI or a LangGraph StateGraph) |
 | `forge_workflow.json` | the compiled workflow: run order, edges, node definitions, schemas |
 | `nodes/<id>_body.py` | the body of each llm, agent, transform, check and branch node |
 | `prompts/<id>.md` | the prompt of each llm node |

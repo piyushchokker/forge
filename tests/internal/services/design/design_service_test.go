@@ -3,6 +3,7 @@ package design_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"strings"
@@ -100,7 +101,7 @@ func TestProposeVariantsReturnsThePhaseErrorAndTouchesNothing(t *testing.T) {
 	designRequireNotBlocked(t, harness.phaseService)
 }
 
-// T07 (R03, R25, E04): missing reference and gaps are left out of the first call; the fill call gets an empty adopted gap list.
+// T07 (R03, R25, E04): missing reference.json and gaps.json are "none recorded" and the design goes on.
 func TestProposeVariantsTreatsMissingReferenceAndGapsAsNoneRecorded(t *testing.T) {
 	harness := newDesignTestHarness(t)
 
@@ -111,21 +112,24 @@ func TestProposeVariantsTreatsMissingReferenceAndGapsAsNoneRecorded(t *testing.T
 	if len(contextRequests) != 1 {
 		t.Fatalf("expected one base run, got %d", len(contextRequests))
 	}
-	if strings.Contains(contextRequests[0].Prompt, "reference_workflow") || strings.Contains(contextRequests[0].Prompt, "<data name=\"gaps\">") {
-		t.Errorf("the first call must not send reference or gaps")
+	prompt := contextRequests[0].Prompt
+	for _, block := range []string{"reference_workflow", "gaps"} {
+		expected := "<data name=\"" + block + "\">\n\"none recorded\"\n</data>"
+		if !strings.Contains(prompt, expected) {
+			t.Errorf("expected the block %q in the prompt:\n%s", expected, prompt)
+		}
 	}
-	fillPrompt := harness.coreAdapter.requestsWithKey(designmodels.VariantLetterA)[0].Prompt
-	if !strings.Contains(fillPrompt, "<data name=\"gaps\">\n[]\n</data>") {
-		t.Errorf("expected the fill prompt to hold no adopted gaps, got:\n%s", fillPrompt)
-	}
-	if strings.Contains(fillPrompt, "reference_workflow") {
-		t.Errorf("the fill prompt must not send the reference workflow")
+	if strings.Count(prompt, "\"none recorded\"") != 2 {
+		t.Errorf("expected \"none recorded\" twice, got %d", strings.Count(prompt, "\"none recorded\""))
 	}
 }
 
-// The first call carries no full spec schema; Go expands the chosen blocks into a schema-complete skeleton for the second call.
+// The base prompt carries spec.yaml's JSON Schema as data, so the architect knows the node fields it must fill
+// (inputs as a map, effects on action nodes …) instead of guessing Forge's format.
 func TestProposeVariantsGivesTheArchitectTheSpecSchema(t *testing.T) {
 	harness := newDesignTestHarness(t)
+	var compactSchema bytes.Buffer
+	requireNoError(t, json.Compact(&compactSchema, assets.WorkflowSpecSchemaJSON), "compact spec schema")
 
 	_, err := harness.newService().ProposeVariants(context.Background(), 2)
 
@@ -134,15 +138,9 @@ func TestProposeVariantsGivesTheArchitectTheSpecSchema(t *testing.T) {
 	if len(contextRequests) != 1 {
 		t.Fatalf("expected one base run, got %d", len(contextRequests))
 	}
-	if strings.Contains(contextRequests[0].Prompt, "spec_schema") {
-		t.Errorf("the first call must not send the spec schema")
-	}
-	if !bytes.Equal(contextRequests[0].OutputSchemaJSON, assets.DesignBlocksSchemaJSON) {
-		t.Errorf("the first call must use the block plan schema")
-	}
-	fillPrompt := harness.coreAdapter.requestsWithKey(designmodels.VariantLetterA)[0].Prompt
-	if !strings.Contains(fillPrompt, `<data name="spec_skeleton">`) || !strings.Contains(fillPrompt, `"ReadNewsOut"`) || !strings.Contains(fillPrompt, `"type":"object"`) {
-		t.Errorf("expected the Go skeleton with schemas in the fill prompt:\n%s", fillPrompt)
+	expected := "<data name=\"spec_schema\">\n" + compactSchema.String() + "\n</data>"
+	if !strings.Contains(contextRequests[0].Prompt, expected) {
+		t.Errorf("expected the spec schema block in the prompt:\n%s", contextRequests[0].Prompt)
 	}
 }
 
@@ -159,7 +157,7 @@ func TestProposeVariantsPassesTypedLoadErrorsThroughAndBlocksThePhase(t *testing
 	}{
 		{name: "intent missing", path: "intent.yaml", deleteFile: true, exitCode: sharederrors.ExitCodeNotFound, errorCode: "intent_not_found"},
 		{name: "intent malformed", path: "intent.yaml", content: "goal: [unclosed\n", exitCode: sharederrors.ExitCodeInvalidInput, errorCode: "intent_malformed"},
-		{name: "claims corrupt", path: "research/claims.jsonl", content: "not json\n", exitCode: sharederrors.ExitCodeInternalError, errorCode: "research_file_corrupt"},
+		{name: "claims corrupt", path: "runs/current/work/research/claims.jsonl", content: "not json\n", exitCode: sharederrors.ExitCodeInternalError, errorCode: "research_file_corrupt"},
 	}
 
 	for _, testCase := range testCases {
@@ -341,7 +339,7 @@ func TestProposeVariantsForksTheBaseSessionOncePerVariantInLetterOrder(t *testin
 		t.Fatalf("expected call order %q, got %q", expectedOrder, harness.coreAdapter.callOrder)
 	}
 	baseRequest := harness.coreAdapter.requests[0]
-	if baseRequest.RunID != designTestRunID || !bytes.Equal(baseRequest.OutputSchemaJSON, assets.DesignBlocksSchemaJSON) || baseRequest.ResumeSessionID != "" {
+	if baseRequest.RunID != designTestRunID || len(baseRequest.OutputSchemaJSON) != 0 || baseRequest.ResumeSessionID != "" {
 		t.Errorf("unexpected base request: run id %q, schema %d bytes, resume %q", baseRequest.RunID, len(baseRequest.OutputSchemaJSON), baseRequest.ResumeSessionID)
 	}
 	if strings.Join(harness.coreAdapter.forkedFrom, ",") != "sess-1,sess-1,sess-1" {
@@ -360,9 +358,6 @@ func TestProposeVariantsForksTheBaseSessionOncePerVariantInLetterOrder(t *testin
 		_, afterCard, hasCard := strings.Cut(request.Prompt, "\n\n")
 		if !hasCard || !strings.HasPrefix(request.Prompt, "TASK: plan_design:") || !strings.HasPrefix(afterCard, expectedFirstLine+"\n") {
 			t.Errorf("variant %s: expected the task card then %q, got %q", letter, expectedFirstLine, request.Prompt)
-		}
-		if !strings.Contains(request.Prompt, `<data name="spec_skeleton">`) {
-			t.Errorf("variant %s: expected the Go-built skeleton in the fill prompt", letter)
 		}
 	}
 	for _, request := range harness.coreAdapter.requests {
@@ -742,11 +737,11 @@ func TestProposeVariantsReportsCorruptOrUnreadableResearchFiles(t *testing.T) {
 		errorCode    string
 		expectedFile string
 	}{
-		{name: "reference corrupt", path: "research/reference.json", corrupt: true, exitCode: sharederrors.ExitCodeInternalError, errorCode: "research_file_corrupt"},
-		{name: "gaps corrupt", path: "research/gaps.json", corrupt: true, exitCode: sharederrors.ExitCodeInternalError, errorCode: "research_file_corrupt"},
-		{name: "reference unreadable", path: "research/reference.json", exitCode: sharederrors.ExitCodeInternalError, errorCode: "design_input_load_failed", expectedFile: "research/reference.json"},
-		{name: "gaps unreadable", path: "research/gaps.json", exitCode: sharederrors.ExitCodeInternalError, errorCode: "design_input_load_failed", expectedFile: "research/gaps.json"},
-		{name: "claims unreadable", path: "research/claims.jsonl", exitCode: sharederrors.ExitCodeInternalError, errorCode: "design_input_load_failed", expectedFile: "research/claims.jsonl"},
+		{name: "reference corrupt", path: "runs/current/work/research/reference.json", corrupt: true, exitCode: sharederrors.ExitCodeInternalError, errorCode: "research_file_corrupt"},
+		{name: "gaps corrupt", path: "runs/current/work/research/gaps.json", corrupt: true, exitCode: sharederrors.ExitCodeInternalError, errorCode: "research_file_corrupt"},
+		{name: "reference unreadable", path: "runs/current/work/research/reference.json", exitCode: sharederrors.ExitCodeInternalError, errorCode: "design_input_load_failed", expectedFile: "runs/current/work/research/reference.json"},
+		{name: "gaps unreadable", path: "runs/current/work/research/gaps.json", exitCode: sharederrors.ExitCodeInternalError, errorCode: "design_input_load_failed", expectedFile: "runs/current/work/research/gaps.json"},
+		{name: "claims unreadable", path: "runs/current/work/research/claims.jsonl", exitCode: sharederrors.ExitCodeInternalError, errorCode: "design_input_load_failed", expectedFile: "runs/current/work/research/claims.jsonl"},
 	}
 
 	for _, testCase := range testCases {

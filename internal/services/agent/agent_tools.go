@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,7 +40,7 @@ const (
 	MaxProjectFileBytes       = 64 << 10
 	defaultProjectName        = "workflow"
 	askUserQuestionID         = "agent.ask_user"
-	savedAnswerNotice         = " (the user gave this answer earlier; it is saved in .forge/answers.json, so they were not asked again)"
+	savedAnswerNotice         = " (the user gave this answer earlier; it is saved in .forge/config.json, so they were not asked again)"
 	signIntentQuestionID      = "agent.sign_intent"
 )
 
@@ -68,24 +67,23 @@ const (
 // Tool descriptions: what the model reads to pick a tool.
 const (
 	projectStatusDescription     = "Show the project's phases (intake, research, design, build, verify, simulate) with their status (pending, running, passed, blocked, stale), the goal and the cost so far. Says when there is no project yet. stopped_run is there when Forge stopped the last run of the deployed workflow before it started; tell the user its reason."
-	startProjectDescription      = "Create the project if there is none, then interview the user about the goal and write .forge/intent.yaml (phase 0, intake). The user answers the interview questions directly; you only pass the goal. Forge first reads .forge/config.json (framework and choices from login, every answer and decision) and then .forge/answers.json, so only questions without a saved answer are asked; the framework picked at login is never asked again. The framework is fixed: naming another one in the goal changes nothing, and forgetting or changing the slot framework fails with framework_is_fixed. Only the user can change it, by editing \"framework\" in .forge/config.json. When the user changes a requirement (in an interview answer or in chat) and says the new value, pass it in change_answers: it replaces the saved answer and is not asked again; also pass the goal reworded with the change so goal and answers agree. Use forget_answers only when the user wants to be asked a question again without saying the new value. Slot ids: autonomy, irreversible_actions, accounts, schedule, outputs, inputs, budget, owner_timezone, failure_notify, constraints, canary_runs, plus the recipe's own slots."
+	startProjectDescription      = "Create the project if there is none, then interview the user about the goal and write .forge/intent.yaml (phase 0, intake). The user answers the interview questions directly; you only pass the goal. Forge reads .forge/config.json (framework and choices from login, every answer and decision, with old answers.json still read), so only questions without a saved answer are asked; the framework picked at login is never asked again. The framework is fixed: naming another one in the goal changes nothing, and forgetting or changing the slot framework fails with framework_is_fixed. Only the user can change it, by editing \"framework\" in .forge/config.json. When the user changes a requirement (in an interview answer or in chat) and says the new value, pass it in change_answers: it replaces the saved answer and is not asked again; also pass the goal reworded with the change so goal and answers agree. Use forget_answers only when the user wants to be asked a question again without saying the new value. Slot ids: autonomy, irreversible_actions, accounts, schedule, outputs, inputs, budget, owner_timezone, failure_notify, constraints, canary_runs, plus the recipe's own slots."
 	showIntentDescription        = "Show the intent contract (.forge/intent.yaml): goal, trigger, success criteria, autonomy, data, framework, and whether it is signed."
 	signIntentDescription        = "Ask the user to confirm the intent contract and sign it. Signing completes intake. The user is asked directly."
 	runResearchDescription       = "Run the research phase: research facets (services, APIs, limits, risks), quote checks of every claim, and the gap analysis against a reference workflow. Afterwards call decide_gaps."
 	decideGapsDescription        = "Let the user decide every gap the research found (accept, skip, …). The user is asked directly. Completes research."
-	runDesignDescription         = "Run the design phase: propose 1 to 3 design variants (default 1), score them and let the user accept one, change something or show alternatives. The pick becomes .forge/spec.yaml. For a small problem in a saved design later, use repair_spec instead of starting a new design."
+	runDesignDescription         = "Run the design phase: propose 1 to 3 design variants (default 1), score them and let the user accept one, change something or show alternatives. The pick becomes .forge/spec.yaml."
 	showSpecDescription          = "Show a summary of the picked workflow spec (.forge/spec.yaml): nodes, connections, trigger and hash."
-	lintSpecDescription          = "Run the L0 lint rules on the spec: secrets, autonomy gate, idempotency, data egress, rate limits, cost budget, DAG shape and traceability. Returns every finding. When a finding is a small design mistake, fix it with repair_spec, not a new design."
-	repairSpecDescription        = "Suggest a small change to the saved design .forge/spec.yaml: a reason plus step-5 patch operations only. It never edits any other file. Forge applies the patch to a copy, runs all checks including L0-17, shows the difference and asks the person yes or no; without a person it shows the suggestion and saves nothing. Refuses a change of framework, recipient, schedule, approval or spending limit, and refuses while a live deployment uses the design."
+	lintSpecDescription          = "Run the L0 lint rules on the spec: secrets, autonomy gate, idempotency, data egress, rate limits, cost budget, DAG shape and traceability. Returns every finding."
 	showDiagramDescription       = "Draw the spec as a Mermaid flowchart and return the Mermaid text."
-	runBuildDescription          = "Run the build phase: write every node and prompt in the framework picked in intake, generate L1 tests and run them. Also writes .env and .env.example with the secrets the workflow needs. For python, crewai and langgraph it first asks the user once whether the packages may be installed in the project folder. When export.built_not_run is true, the product was built but never ran and the build phase stays open: say \"built, not run\", never \"done\", tell the user what not_finished says, and do not go on to verify. If the build catches a small design problem, use repair_spec to change the design; do not start a new design."
+	runBuildDescription          = "Run the build phase: write every node and prompt in the framework picked in intake, generate L1 tests and run them. Also writes .env and .env.example with the secrets the workflow needs. For python, crewai and langgraph it first asks the user once whether the packages may be installed in the project folder. When export.built_not_run is true, the product was built but never run and the build phase stays open: say \"built, not run\", never \"done\", tell the user what not_finished says, and do not go on to verify."
 	checkSecretsDescription      = "List the secrets (API keys, tokens) the workflow needs, which are still empty, and the .env file to fill. Call before run_verify and run_simulation. If anything is missing, stop and ask the user to fill the file."
 	runVerifyDescription         = "Run the verification ladder L0–L4 on the build and repair failures within the fix-loop budget. Returns the verdict of every layer."
 	runSimulationDescription     = "Simulate the workflow on a virtual clock with fault injection. Every outside send is stubbed, so nothing real is sent. Returns every assertion and the timeline."
 	collectAcceptanceDescription = "Show the user sample outputs of a simulation, let them rate each one and accept or reject. The user is asked directly."
 	renderReportDescription      = "Write the HTML verification report of the latest verify run and return its path and verdict."
 	readProjectFileDescription   = "Read a text file inside the project (for example .forge/spec.yaml, .forge/intent.yaml, a generated node). Find what you need with grep_project or list_project_files first, then read only the lines you need: offset is the first line (counting from 1), limit the number of lines (default 400, at most 2000). A small file comes back whole; a long file, or any read with offset or limit, comes back as a window under a header such as \"lines 120-180 of 950\". Secret files (.env, credentials) are never readable."
-	askUserDescription           = "Ask the user one question and wait for the answer. Use only for decisions no other tool asks. Never ask for a secret. Read .forge/config.json first (and .forge/answers.json) and do not ask what is already answered there. Write the question in short, plain words a non-technical person understands. The answer is saved in .forge/config.json and .forge/answers.json, and the same question is answered from them without asking again; set ask_again only when the user wants to change that answer."
+	askUserDescription           = "Ask the user one question and wait for the answer. Use only for decisions no other tool asks. Never ask for a secret. Read .forge/config.json first and do not ask what is already answered there. Write the question in short, plain words a non-technical person understands. The answer is saved in .forge/config.json, and the same question is answered from it without asking again; set ask_again only when the user wants to change that answer."
 )
 
 // Tool argument schemas (JSON Schema).
@@ -97,7 +95,6 @@ const (
 	runSimulationSchema     = `{"type":"object","properties":{"window":{"type":"string","description":"virtual time to simulate, <n>h or <n>d, between 1h and 90d (default 7d)"},"faults":{"type":"boolean","description":"inject faults: timeouts, rate limits, bad data (default true)"}},"additionalProperties":false}`
 	collectAcceptanceSchema = `{"type":"object","properties":{"simulation_run_id":{"type":"string","description":"the run_id from run_simulation; blank takes the latest"}},"additionalProperties":false}`
 	readProjectFileSchema   = `{"type":"object","properties":{"path":{"type":"string","description":"path relative to the project folder"},"offset":{"type":"integer","minimum":1,"description":"first line to read, counting from 1"},"limit":{"type":"integer","minimum":1,"maximum":2000,"description":"number of lines to read; default 400"}},"required":["path"],"additionalProperties":false}`
-	repairSpecSchema        = `{"type":"object","properties":{"reason":{"type":"string","description":"why the design needs this small change"},"changes":{"type":"array","minItems":1,"items":{"type":"object","properties":{"op":{"enum":["set","remove","add_node","remove_node","add_edge","remove_edge"]},"node":{},"field":{"type":"string"},"value":{},"from":{"type":"string"},"to":{"type":"string"}},"required":["op"],"additionalProperties":false}}},"required":["reason","changes"],"additionalProperties":false}`
 	askUserSchema           = `{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"description":"choices to offer; leave empty for a free-text answer"},"ask_again":{"type":"boolean","description":"true only when the user wants to change an earlier answer to this same question"}},"required":["question"],"additionalProperties":false}`
 )
 
@@ -489,95 +486,6 @@ func (toolbox *Toolbox) runDesign(ctx context.Context, arguments json.RawMessage
 	return toolbox.dependencies.DesignService.RunDesign(ctx, variantCount, prompter)
 }
 
-// repairSpecArguments is the strict decode of repair_spec: reason and changes only, never a path.
-type repairSpecArguments struct {
-	Reason  string          `json:"reason"`
-	Changes json.RawMessage `json:"changes"`
-}
-
-// repairSpec asks the design service to apply a small checked patch after showing the difference and asking yes.
-func (toolbox *Toolbox) repairSpec(ctx context.Context, arguments json.RawMessage, prompter types.Prompter) (any, error) {
-	var input repairSpecArguments
-	decoder := json.NewDecoder(strings.NewReader(string(arguments)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
-		return nil, agenterrors.NewErrInvalidToolArguments("repair_spec", err)
-	}
-	if err := requireJSONEOF(decoder); err != nil {
-		return nil, agenterrors.NewErrInvalidToolArguments("repair_spec", err)
-	}
-	if err := validateRepairSpecChanges(input.Changes); err != nil {
-		return nil, agenterrors.NewErrInvalidToolArguments("repair_spec", err)
-	}
-	patchJSON := []byte(`{"changes":` + string(input.Changes) + `}`)
-	if toolbox.dependencies.DesignService == nil {
-		return nil, sharederrors.NewErrInvalidInput("repair_spec", "the design service is not configured")
-	}
-	return toolbox.dependencies.DesignService.RepairSpec(ctx, types.SpecRepairRequest{Reason: input.Reason, PatchJSON: patchJSON}, prompter)
-}
-
-// repairSpecChange is the strict shape of one step-5 patch operation accepted from the model.
-type repairSpecChange struct {
-	Op    string          `json:"op"`
-	Node  json.RawMessage `json:"node"`
-	Field string          `json:"field"`
-	Value json.RawMessage `json:"value"`
-	From  string          `json:"from"`
-	To    string          `json:"to"`
-}
-
-// validateRepairSpecChanges refuses a change with any field besides the six step-5 operations, so no path can pass.
-func validateRepairSpecChanges(raw json.RawMessage) error {
-	if len(raw) == 0 {
-		return errors.New("changes is required")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var rawChanges []json.RawMessage
-	if err := decoder.Decode(&rawChanges); err != nil {
-		return err
-	}
-	if err := requireJSONEOF(decoder); err != nil {
-		return err
-	}
-	for _, rawChange := range rawChanges {
-		changeDecoder := json.NewDecoder(bytes.NewReader(rawChange))
-		changeDecoder.DisallowUnknownFields()
-		var change repairSpecChange
-		if err := changeDecoder.Decode(&change); err != nil {
-			return err
-		}
-		if err := requireJSONEOF(changeDecoder); err != nil {
-			return err
-		}
-		if !isRepairSpecOperation(change.Op) {
-			return errors.New("op must be set, remove, add_node, remove_node, add_edge or remove_edge")
-		}
-	}
-	return nil
-}
-
-// requireJSONEOF accepts only whitespace after the decoded JSON value.
-func requireJSONEOF(decoder *json.Decoder) error {
-	if _, err := decoder.Token(); err != io.EOF {
-		if err == nil {
-			return errors.New("text after the JSON object")
-		}
-		return err
-	}
-	return nil
-}
-
-// isRepairSpecOperation reports whether op is one of the six step-5 patch operations.
-func isRepairSpecOperation(op string) bool {
-	for _, allowed := range []string{"set", "remove", "add_node", "remove_node", "add_edge", "remove_edge"} {
-		if op == allowed {
-			return true
-		}
-	}
-	return false
-}
-
 // showSpec describes the picked spec.
 func (toolbox *Toolbox) showSpec(_ context.Context, _ json.RawMessage, _ types.Prompter) (any, error) {
 	return toolbox.dependencies.SpecService.DescribeSpec(designmodels.DefaultSpecPath)
@@ -609,12 +517,6 @@ func (toolbox *Toolbox) runBuild(ctx context.Context, _ json.RawMessage, prompte
 	if err := shared.GuardPhaseCanStart(state, sharedmodels.PhaseBuild); err != nil {
 		return nil, err
 	}
-	if stopped, output, err := toolbox.confirmHandEditedSpec(ctx, prompter); err != nil || stopped {
-		if err != nil {
-			return nil, err
-		}
-		return output, nil
-	}
 	if err := build.AskBeforeBuild(ctx, toolbox.dependencies.ProductEnvironmentService, toolbox.dependencies.IntentService, prompter); err != nil {
 		return nil, err
 	}
@@ -633,30 +535,6 @@ type runBuildOutput struct {
 	NotFinished string `json:"not_finished,omitempty"`
 }
 
-// confirmHandEditedSpec checks a hand edit of spec.yaml before a stage runs. A person is asked once.
-func (toolbox *Toolbox) confirmHandEditedSpec(ctx context.Context, prompter types.Prompter) (bool, any, error) {
-	if toolbox.dependencies.DesignService == nil {
-		return false, nil, nil
-	}
-	outcome, err := toolbox.dependencies.DesignService.ConfirmHandEditedSpec(ctx, prompter)
-	if err != nil {
-		return true, nil, err
-	}
-	if !outcome.Changed {
-		return false, nil, nil
-	}
-	if outcome.Confirmed {
-		return false, nil, nil
-	}
-	message := "spec.yaml was changed by hand. Here is the difference:\n" + outcome.Diff
-	if outcome.NeedsConfirmation {
-		message += "\nNo person is here to confirm it; the stage stopped. Ask the user to say yes, or use repair_spec in the chat."
-	} else {
-		message += "\nThe user did not accept the hand-edited design; the stage stopped."
-	}
-	return true, message, nil
-}
-
 // checkSecrets writes .env and .env.example when they are missing and lists the empty secrets.
 func (toolbox *Toolbox) checkSecrets(_ context.Context, _ json.RawMessage, _ types.Prompter) (any, error) {
 	return toolbox.dependencies.SecretEnvFileService.PrepareSecretEnvFiles()
@@ -671,12 +549,6 @@ type runVerifyOutput struct {
 // runVerify runs the ladder and lets the fix loop repair it within its budget. The chat's prompter lets
 // Forge ask after two failed repairs whether to raise thinking.
 func (toolbox *Toolbox) runVerify(ctx context.Context, _ json.RawMessage, prompter types.Prompter) (any, error) {
-	if stopped, output, err := toolbox.confirmHandEditedSpec(ctx, prompter); err != nil || stopped {
-		if err != nil {
-			return nil, err
-		}
-		return output, nil
-	}
 	outcome, err := toolbox.dependencies.FixLoopService.RunFixLoop(ctx, types.FixLoopRequest{
 		Verify: requests.VerifyRequest{}, MaxTries: verify.UseConfiguredFixTries, Prompter: prompter,
 	})
@@ -694,13 +566,7 @@ type runSimulationArguments struct {
 }
 
 // runSimulation simulates the workflow on a virtual clock.
-func (toolbox *Toolbox) runSimulation(ctx context.Context, arguments json.RawMessage, prompter types.Prompter) (any, error) {
-	if stopped, output, err := toolbox.confirmHandEditedSpec(ctx, prompter); err != nil || stopped {
-		if err != nil {
-			return nil, err
-		}
-		return output, nil
-	}
+func (toolbox *Toolbox) runSimulation(ctx context.Context, arguments json.RawMessage, _ types.Prompter) (any, error) {
 	var input runSimulationArguments
 	if err := decodeToolArguments("run_simulation", arguments, &input); err != nil {
 		return nil, err
@@ -752,12 +618,6 @@ type reportOutput struct {
 // renderReport writes the HTML report of the latest verify run and adds the framework check of every stage. The report
 // is a stage itself: without a passing check at its start nothing is written, and without one at its end it is an error.
 func (toolbox *Toolbox) renderReport(ctx context.Context, _ json.RawMessage, prompter types.Prompter) (any, error) {
-	if stopped, output, err := toolbox.confirmHandEditedSpec(ctx, prompter); err != nil || stopped {
-		if err != nil {
-			return nil, err
-		}
-		return output, nil
-	}
 	changeService := toolbox.dependencies.FrameworkChangeService
 	// 1. Check the framework before anything is written.
 	if err := intake.GuardStage(ctx, changeService, prompter, intake.FrameworkStageReport, intake.FrameworkCheckStart); err != nil {
