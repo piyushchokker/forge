@@ -96,9 +96,8 @@ func (service *eventLogService) applyLongText(event types.Event, fields map[stri
 		return true
 	}
 	hash := eventTextHash(cleanedFullText)
-	storageRunID := service.eventStorageRunID(event)
-	if err := service.eventTextRepository.SaveEventText(storageRunID, hash, cleanedFullText); err != nil {
-		service.logger.Warn("saving the full text of an event failed", "run_id", storageRunID, "type", event.Type, "error", err)
+	if err := service.eventTextRepository.SaveEventText(event.RunID, hash, cleanedFullText); err != nil {
+		service.logger.Warn("saving the full text of an event failed", "run_id", event.RunID, "type", event.Type, "error", err)
 		return true
 	}
 	encodedHash, err := json.Marshal(hash)

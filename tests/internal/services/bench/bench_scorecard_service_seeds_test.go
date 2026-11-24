@@ -125,9 +125,6 @@ func scorecardTestSeedIntent(t *testing.T, store types.FileStore) {
 // scorecardTestSeedEvents replaces events.jsonl with the given events.
 func scorecardTestSeedEvents(t *testing.T, store types.FileStore, events []types.Event) {
 	t.Helper()
-	if folderStore, canDelete := store.(types.FolderDeletingStore); canDelete {
-		scorecardTestStopOnError(t, "events.jsonl", folderStore.DeleteFolder("runs"))
-	}
 	scorecardTestStopOnError(t, "events.jsonl", store.DeleteFile("events.jsonl"))
 	eventRepository := sharedrepositories.NewEventRepository(store)
 	for _, event := range events {

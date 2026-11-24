@@ -20,22 +20,11 @@ const traceabilitySchemaVersionKey = "schema_version"
 
 type traceabilityRepository struct {
 	fileStore types.FileStore
-	runID     string
 }
 
-// NewTraceabilityRepository creates a TraceabilityRepository on the FORGE_DIR file store. The optional run id
-// names runs/<run-id>/work; without one, runs/current/work is used.
-func NewTraceabilityRepository(fileStore types.FileStore, runID ...string) types.TraceabilityRepository {
-	normalized := sharedrepositories.NormalizeRunID("")
-	if len(runID) > 0 {
-		normalized = sharedrepositories.NormalizeRunID(runID[0])
-	}
-	return &traceabilityRepository{fileStore: fileStore, runID: normalized}
-}
-
-// storagePath is runs/<run-id>/work/traceability.json.
-func (repository *traceabilityRepository) storagePath() string {
-	return sharedrepositories.RunWorkPath(repository.runID, TraceabilityFile)
+// NewTraceabilityRepository creates a TraceabilityRepository on the FORGE_DIR file store.
+func NewTraceabilityRepository(fileStore types.FileStore) types.TraceabilityRepository {
+	return &traceabilityRepository{fileStore: fileStore}
 }
 
 // SaveMatrix writes traceability.json as pretty JSON. The caller's value is not changed.
@@ -47,16 +36,12 @@ func (repository *traceabilityRepository) SaveMatrix(matrix *designmodels.Tracea
 	if err != nil {
 		return err
 	}
-	if err := sharedrepositories.RegisterRunID(repository.fileStore, repository.runID); err != nil {
-		return err
-	}
-	return repository.fileStore.WriteFile(repository.storagePath(), data)
+	return repository.fileStore.WriteFile(TraceabilityFile, data)
 }
 
 // FindMatrix reads traceability.json. A missing file matches fs.ErrNotExist.
 func (repository *traceabilityRepository) FindMatrix() (*designmodels.TraceabilityMatrix, error) {
-	data, _, err := sharedrepositories.ReadRunWorkFile(repository.fileStore, repository.runID,
-		TraceabilityFile, TraceabilityFile)
+	data, err := repository.fileStore.ReadFile(TraceabilityFile)
 	if err != nil {
 		return nil, err
 	}

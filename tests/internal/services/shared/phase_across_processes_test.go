@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -279,7 +278,7 @@ func TestAPhaseEndsAtOnceAfterTheKeptOneIsReleased(t *testing.T) {
 type noEventsFileStore struct{ *storage.MemoryFileStore }
 
 func (fileStore noEventsFileStore) AppendFile(relativePath string, data []byte) error {
-	if strings.HasSuffix(relativePath, "/events.jsonl") || relativePath == "events.jsonl" {
+	if relativePath == "events.jsonl" {
 		return errors.New("the disk is full")
 	}
 	return fileStore.MemoryFileStore.AppendFile(relativePath, data)

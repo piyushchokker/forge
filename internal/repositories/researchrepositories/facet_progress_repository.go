@@ -5,30 +5,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"path"
 
 	"harness_cli/internal/apperrors/researcherrors"
 	"harness_cli/internal/migrations"
 	"harness_cli/internal/models/researchmodels"
-	"harness_cli/internal/repositories/sharedrepositories"
 	"harness_cli/internal/types"
 )
 
-// Facet progress paths of the default run, relative to the forge folder.
+// Facet progress paths, relative to the forge folder.
 const (
-	FacetProgressFile    = "runs/current/work/research/facets.json"
-	FacetOutputDirectory = "runs/current/work/research/facet_outputs"
-)
-
-// Legacy facet paths at the top of .forge, still read for two releases.
-const (
-	legacyFacetProgressFile    = "research/facets.json"
-	legacyFacetOutputDirectory = "research/facet_outputs"
+	FacetProgressFile    = "research/facets.json"
+	FacetOutputDirectory = "research/facet_outputs"
 )
 
 type facetProgressRepository struct {
 	fileStore types.FileStore
-	runID     string
 }
 
 // facetFileHeader reads only the schema version, so a missing or non-integer version can be told apart.
@@ -36,31 +27,19 @@ type facetFileHeader struct {
 	SchemaVersion *int `json:"schema_version"`
 }
 
-// NewFacetProgressRepository creates the repository on top of any FileStore. The optional run id names
-// runs/<run-id>/work; without one, runs/current/work is used.
-func NewFacetProgressRepository(fileStore types.FileStore, runID ...string) types.FacetProgressRepository {
-	return &facetProgressRepository{fileStore: fileStore, runID: firstRunID(runID)}
-}
-
-// progressPath is runs/<run-id>/work/research/facets.json.
-func (repository *facetProgressRepository) progressPath() string {
-	return sharedrepositories.RunWorkPath(repository.runID, "research/facets.json")
-}
-
-// outputDirectory is runs/<run-id>/work/research/facet_outputs.
-func (repository *facetProgressRepository) outputDirectory() string {
-	return sharedrepositories.RunWorkPath(repository.runID, "research/facet_outputs")
+// NewFacetProgressRepository creates the repository on top of any FileStore.
+func NewFacetProgressRepository(fileStore types.FileStore) types.FacetProgressRepository {
+	return &facetProgressRepository{fileStore: fileStore}
 }
 
 // FindFacetProgress reads research/facets.json. A missing file matches fs.ErrNotExist.
 func (repository *facetProgressRepository) FindFacetProgress() (*researchmodels.FacetProgress, error) {
-	data, pathRead, err := sharedrepositories.ReadRunWorkFile(repository.fileStore, repository.runID,
-		"research/facets.json", legacyFacetProgressFile)
+	data, err := repository.fileStore.ReadFile(FacetProgressFile)
 	if err != nil {
 		return nil, err
 	}
 	var progress researchmodels.FacetProgress
-	if err := decodeFacetFile(pathRead, data, &progress, researchmodels.CurrentFacetProgressSchemaVersion); err != nil {
+	if err := decodeFacetFile(FacetProgressFile, data, &progress, researchmodels.CurrentFacetProgressSchemaVersion); err != nil {
 		return nil, err
 	}
 	return &progress, nil
@@ -72,20 +51,16 @@ func (repository *facetProgressRepository) SaveFacetProgress(progress *researchm
 	if err != nil {
 		return err
 	}
-	if err := sharedrepositories.RegisterRunID(repository.fileStore, repository.runID); err != nil {
-		return err
-	}
-	return repository.fileStore.WriteFile(repository.progressPath(), data)
+	return repository.fileStore.WriteFile(FacetProgressFile, data)
 }
 
 // FindFacetOutput reads the staged output of one facet. A missing file matches fs.ErrNotExist.
 func (repository *facetProgressRepository) FindFacetOutput(facet string) (*researchmodels.FacetOutput, error) {
-	outputRel, err := facetOutputPath(facet)
+	outputPath, err := facetOutputPath(facet)
 	if err != nil {
 		return nil, err
 	}
-	data, outputPath, err := sharedrepositories.ReadRunWorkFile(repository.fileStore, repository.runID,
-		outputRel, path.Join(legacyFacetOutputDirectory, path.Base(outputRel)))
+	data, err := repository.fileStore.ReadFile(outputPath)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +80,7 @@ func (repository *facetProgressRepository) FindFacetOutput(facet string) (*resea
 
 // SaveFacetOutput writes the staged output of one facet as pretty JSON in one atomic write.
 func (repository *facetProgressRepository) SaveFacetOutput(output *researchmodels.FacetOutput) error {
-	outputRel, err := facetOutputPath(output.Facet)
+	outputPath, err := facetOutputPath(output.Facet)
 	if err != nil {
 		return err
 	}
@@ -113,28 +88,21 @@ func (repository *facetProgressRepository) SaveFacetOutput(output *researchmodel
 	if err != nil {
 		return err
 	}
-	if err := sharedrepositories.RegisterRunID(repository.fileStore, repository.runID); err != nil {
-		return err
-	}
-	return repository.fileStore.WriteFile(path.Join(repository.outputDirectory(), path.Base(outputRel)), data)
+	return repository.fileStore.WriteFile(outputPath, data)
 }
 
 // DeleteFacetProgress removes facets.json and every file in the staged output folder. Missing files are fine.
 func (repository *facetProgressRepository) DeleteFacetProgress() error {
-	for _, progressPath := range []string{repository.progressPath(), legacyFacetProgressFile} {
-		if err := repository.fileStore.DeleteFile(progressPath); err != nil {
-			return err
-		}
+	if err := repository.fileStore.DeleteFile(FacetProgressFile); err != nil {
+		return err
 	}
-	for _, directory := range []string{repository.outputDirectory(), legacyFacetOutputDirectory} {
-		outputFiles, err := repository.fileStore.ListFiles(directory)
-		if err != nil {
+	outputFiles, err := repository.fileStore.ListFiles(FacetOutputDirectory)
+	if err != nil {
+		return err
+	}
+	for _, outputFile := range outputFiles {
+		if err := repository.fileStore.DeleteFile(outputFile); err != nil {
 			return err
-		}
-		for _, outputFile := range outputFiles {
-			if err := repository.fileStore.DeleteFile(outputFile); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -145,10 +113,10 @@ func (repository *facetProgressRepository) DeleteFacetProgress() error {
 func facetOutputPath(facet string) (string, error) {
 	for _, knownFacet := range researchmodels.ResearchFacetNames() {
 		if knownFacet == facet {
-			return "research/facet_outputs/" + facet + ".json", nil
+			return FacetOutputDirectory + "/" + facet + ".json", nil
 		}
 	}
-	return "", researcherrors.NewErrFacetProgressCorrupt("research/facet_outputs", fmt.Sprintf("unknown facet %q", facet), nil)
+	return "", researcherrors.NewErrFacetProgressCorrupt(FacetOutputDirectory, fmt.Sprintf("unknown facet %q", facet), nil)
 }
 
 // decodeFacetFile checks the schema version, then decodes the whole file strictly into target.
