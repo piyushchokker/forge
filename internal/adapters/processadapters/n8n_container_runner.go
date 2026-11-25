@@ -180,6 +180,7 @@ func (runner *dockerN8nContainerRunner) runDocker(ctx context.Context, directory
 		docker, "run", "--rm", "--network", "none",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-e", "HOME=/home/node",
+		"-e", "N8N_USER_FOLDER=/home/node",
 		// Turn off optional startup services of the n8n CLI so a --network none check does not try them and
 		// starts faster; Code nodes still execute in the pinned image.
 		"-e", "N8N_DIAGNOSTICS_ENABLED=false",
