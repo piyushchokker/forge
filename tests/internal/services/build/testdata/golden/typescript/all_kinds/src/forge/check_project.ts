@@ -11,19 +11,16 @@ export interface CheckResult {
   ok: true;
   nodes: number;
   spec_hash: string;
-  framework: string;
-  framework_available: true;
 }
 
-// checkWorkflow throws when the workflow module is inconsistent, else returns { ok, nodes, spec_hash, framework,
-// framework_available }.
-export function checkWorkflow(workflow: WorkflowModule, framework = "typescript"): CheckResult {
+// checkWorkflow throws when the workflow module is inconsistent, else returns { ok, nodes, spec_hash }.
+export function checkWorkflow(workflow: WorkflowModule): CheckResult {
   if (!specHashPattern.test(workflow.specHash)) {
     throw new Error("the workflow spec hash is not 64 lowercase hex characters");
   }
   requireOrderMatchesNodes(workflow);
   requireKnownEdges(workflow);
-  return { ok: true, nodes: workflow.order.length, spec_hash: workflow.specHash, framework, framework_available: true };
+  return { ok: true, nodes: workflow.order.length, spec_hash: workflow.specHash };
 }
 
 // requireOrderMatchesNodes throws unless the run order lists every node exactly once.
