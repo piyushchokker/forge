@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"sort"
 	"strings"
 
 	"harness_cli/internal/adapters/eventadapters"
@@ -14,13 +13,8 @@ import (
 	"harness_cli/internal/types"
 )
 
-// eventLogFileName is the old top-level event log path, still read for two releases.
+// eventLogFileName is where the event log lives inside the forge folder.
 const eventLogFileName = "events.jsonl"
-
-// runEventLogFile returns runs/<run-id>/events.jsonl, the new event log path of one run.
-func runEventLogFile(runID string) string {
-	return RunFilePath(runID, RunEventsFileName)
-}
 
 // eventLogLineSeparator ends every line of events.jsonl.
 const eventLogLineSeparator = "\n"
@@ -33,42 +27,19 @@ type numberedEventLine struct {
 }
 
 type eventRepository struct {
-	fileStore     types.LastLineFileStore
-	baseFileStore types.FileStore
-	storageRunID  string
+	fileStore types.LastLineFileStore
 }
 
-// NewEventRepository creates an EventRepository on top of any FileStore. The optional run id is the invocation
-// folder every event of this process is stored in; without one the folder is the event's own run id.
-func NewEventRepository(fileStore types.FileStore, storageRunID ...string) types.EventRepository {
-	configuredRunID := ""
-	if len(storageRunID) > 0 {
-		configuredRunID = strings.TrimSpace(storageRunID[0])
-	}
-	return &eventRepository{fileStore: storage.AsLastLineFileStore(fileStore), baseFileStore: fileStore, storageRunID: configuredRunID}
+// NewEventRepository creates an EventRepository on top of any FileStore.
+func NewEventRepository(fileStore types.FileStore) types.EventRepository {
+	return &eventRepository{fileStore: storage.AsLastLineFileStore(fileStore)}
 }
 
-// AppendEvent writes the event as one line ending in "\n" in runs/<run-id>/events.jsonl. When the log ends
-// with half a line, because a process was stopped while it wrote, the event starts on a new line. So only that
-// half line is lost. An older top-level events.jsonl is read but never written again.
+// AppendEvent writes the event as one line ending in "\n". When the log ends with half a line, because a process was
+// stopped while it wrote, the event starts on a new line. So only that half line is lost.
 func (repository *eventRepository) AppendEvent(event types.Event) error {
-	if !IsSafeRunID(event.RunID) {
-		return &fs.PathError{Op: "append event", Path: event.RunID, Err: fs.ErrInvalid}
-	}
-	storageRunID := event.RunID
-	if repository.storageRunID != "" {
-		storageRunID = repository.storageRunID
-	}
-	if !IsSafeRunID(storageRunID) {
-		return &fs.PathError{Op: "append event", Path: storageRunID, Err: fs.ErrInvalid}
-	}
-	// The index lets readers see this run in recorded order; ListRunIDs merges it with the folders under runs/.
-	if err := RegisterRunID(repository.baseFileStore, storageRunID); err != nil {
-		return sharederrors.NewErrSavingEvent(err)
-	}
-	eventPath := runEventLogFile(storageRunID)
 	var line bytes.Buffer
-	lineCanStart, err := repository.fileStore.EndsWithLineBreak(eventPath)
+	lineCanStart, err := repository.fileStore.EndsWithLineBreak(eventLogFileName)
 	if err != nil {
 		return err
 	}
@@ -86,135 +57,48 @@ func (repository *eventRepository) AppendEvent(event types.Event) error {
 	if err := encoder.Encode(eventLine); err != nil {
 		return err
 	}
-	return repository.fileStore.AppendFile(eventPath, line.Bytes())
+	return repository.fileStore.AppendFile(eventLogFileName, line.Bytes())
 }
 
-// eventLogFiles returns the old top-level log first (when it exists) and then every runs/<id>/events.jsonl,
-// sorted by run id. Each pair is the path and its lines.
-func (repository *eventRepository) eventLogFiles() ([]string, error) {
-	paths := []string{}
-	exists, err := repository.baseFileStore.FileExists(eventLogFileName)
-	if err != nil {
-		return nil, err
-	}
-	if exists {
-		paths = append(paths, eventLogFileName)
-	}
-	runIDs, err := ListRunIDs(repository.baseFileStore)
-	if err != nil {
-		return nil, err
-	}
-	for _, runID := range runIDs {
-		runPath := runEventLogFile(runID)
-		runExists, existsErr := repository.baseFileStore.FileExists(runPath)
-		if existsErr != nil {
-			return nil, existsErr
-		}
-		if runExists {
-			paths = append(paths, runPath)
-		}
-	}
-	return paths, nil
-}
-
-// ListEvents reads the old top-level log and every run's log and decodes every line. One line that is not
-// an event is an error naming its 1-based line in its file.
+// ListEvents reads the whole log and decodes it line by line. One line that is not an event is an error.
 func (repository *eventRepository) ListEvents() ([]types.Event, error) {
-	events, _, err := repository.listEvents(false)
-	return events, err
-}
-
-// ListReadableEvents reads the log like ListEvents, leaves out every line that is not an event and counts them.
-func (repository *eventRepository) ListReadableEvents() ([]types.Event, int, error) {
-	return repository.listEvents(true)
-}
-
-// listEvents reads every event file; readable drops bad lines and counts them, strict fails on the first.
-func (repository *eventRepository) listEvents(readable bool) ([]types.Event, int, error) {
-	paths, err := repository.eventLogFiles()
+	lines, err := repository.readLines()
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	if len(paths) == 0 {
-		if _, readErr := repository.readLines(eventLogFileName); readErr != nil {
-			return nil, 0, readErr
+	events := []types.Event{}
+	for lineIndex, line := range lines {
+		event, err := decodeEventLine(lineIndex+1, line)
+		if err != nil {
+			return nil, err
 		}
+		events = append(events, event)
 	}
-	return repository.listEventsFromPaths(readable, paths)
+	return events, nil
 }
 
-// ListEventsInRun reads runs/<run-id>/events.jsonl only and fails on the first line that is not an event.
-func (repository *eventRepository) ListEventsInRun(runID string) ([]types.Event, error) {
-	events, _, err := repository.listEventsInRun(runID, false)
-	return events, err
-}
-
-// ListReadableEventsInRun reads runs/<run-id>/events.jsonl only, leaves out bad lines and counts them.
-func (repository *eventRepository) ListReadableEventsInRun(runID string) ([]types.Event, int, error) {
-	return repository.listEventsInRun(runID, true)
-}
-
-// listEventsInRun reads one run's log; readable drops bad lines and counts them, strict fails on the first.
-func (repository *eventRepository) listEventsInRun(runID string, readable bool) ([]types.Event, int, error) {
-	if !IsSafeRunID(runID) {
-		return nil, 0, &fs.PathError{Op: "list run events", Path: runID, Err: fs.ErrInvalid}
-	}
-	eventPath := runEventLogFile(runID)
-	exists, err := repository.baseFileStore.FileExists(eventPath)
+// ListReadableEvents reads the whole log like ListEvents, leaves out every line that is not an event and counts them.
+func (repository *eventRepository) ListReadableEvents() ([]types.Event, int, error) {
+	lines, err := repository.readLines()
 	if err != nil {
 		return nil, 0, err
 	}
-	if !exists {
-		return []types.Event{}, 0, nil
-	}
-	return repository.listEventsFromPaths(readable, []string{eventPath})
-}
-
-// listEventsFromPaths decodes the event files in order.
-func (repository *eventRepository) listEventsFromPaths(readable bool, paths []string) ([]types.Event, int, error) {
 	events := []types.Event{}
 	skippedLines := 0
-	for _, eventPath := range paths {
-		lines, readErr := repository.readLines(eventPath)
-		if readErr != nil {
-			return nil, skippedLines, readErr
+	for lineIndex, line := range lines {
+		event, err := decodeEventLine(lineIndex+1, line)
+		if err != nil {
+			skippedLines++ // half a line of a process that was stopped
+			continue
 		}
-		for lineIndex, line := range lines {
-			event, decodeErr := decodeEventLine(lineIndex+1, line)
-			if decodeErr != nil {
-				if readable {
-					skippedLines++
-					continue
-				}
-				return nil, skippedLines, decodeErr
-			}
-			events = append(events, event)
-		}
-	}
-	if allEventsNumbered(events) {
-		sort.SliceStable(events, func(first int, second int) bool {
-			if events[first].At.Equal(events[second].At) {
-				return events[first].Seq < events[second].Seq
-			}
-			return events[first].At.Before(events[second].At)
-		})
+		events = append(events, event)
 	}
 	return events, skippedLines, nil
 }
 
-// allEventsNumbered reports whether every event has a seq, so the files can be merged by number.
-func allEventsNumbered(events []types.Event) bool {
-	for _, event := range events {
-		if event.Seq <= 0 {
-			return false
-		}
-	}
-	return len(events) > 0
-}
-
-// readLines returns the lines of one file, or none when there is no file yet.
-func (repository *eventRepository) readLines(fileName string) ([]string, error) {
-	fileContent, err := repository.baseFileStore.ReadFile(fileName)
+// readLines returns the lines of the log, or none when there is no log yet.
+func (repository *eventRepository) readLines() ([]string, error) {
+	fileContent, err := repository.fileStore.ReadFile(eventLogFileName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return []string{}, nil
 	}
@@ -229,64 +113,27 @@ func (repository *eventRepository) readLines(fileName string) ([]string, error) 
 	return lines, nil
 }
 
-// sequenceLogFiles lists the logs whose last lines give the next sequence. A process with an invocation run id reads
-// only its own log (and the legacy top-level log); otherwise it reads every indexed run log.
-func (repository *eventRepository) sequenceLogFiles() ([]string, error) {
-	if repository.storageRunID == "" {
-		return repository.eventLogFiles()
-	}
-	paths := []string{}
-	legacyExists, err := repository.baseFileStore.FileExists(eventLogFileName)
-	if err != nil {
-		return nil, err
-	}
-	if legacyExists {
-		paths = append(paths, eventLogFileName)
-	}
-	runPath := runEventLogFile(repository.storageRunID)
-	runExists, err := repository.baseFileStore.FileExists(runPath)
-	if err != nil {
-		return nil, err
-	}
-	if runExists {
-		paths = append(paths, runPath)
-	}
-	return paths, nil
-}
-
-// FindLastSequence returns the highest seq of all event logs. It reads only the last line of each log, unless a
-// last line has no seq (an older Forge wrote it) or is only half there; then it looks through the log once.
+// FindLastSequence returns the highest seq of the log. The last line has it, because seq only rises.
 func (repository *eventRepository) FindLastSequence() (int64, error) {
-	paths, err := repository.sequenceLogFiles()
+	lastLine, err := repository.fileStore.ReadLastLine(eventLogFileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
-	highestSequence := int64(0)
-	mustScan := false
-	for _, eventPath := range paths {
-		lastLine, readErr := repository.fileStore.ReadLastLine(eventPath)
-		if errors.Is(readErr, fs.ErrNotExist) {
-			continue
-		}
-		if readErr != nil {
-			return 0, readErr
-		}
-		var lastEvent types.Event
-		if err := json.Unmarshal(lastLine, &lastEvent); err == nil && lastEvent.Seq > 0 {
-			highestSequence = max(highestSequence, lastEvent.Seq)
-			continue
-		}
-		mustScan = true
+	var lastEvent types.Event
+	if err := json.Unmarshal(lastLine, &lastEvent); err == nil && lastEvent.Seq > 0 {
+		return lastEvent.Seq, nil
 	}
-	if !mustScan {
-		return highestSequence, nil
-	}
+
 	// The last line has no number: an older Forge wrote it, or a process was stopped while it wrote it. So look through
 	// the whole log once.
 	events, _, err := repository.ListReadableEvents()
 	if err != nil {
 		return 0, err
 	}
+	highestSequence := int64(0)
 	for _, event := range events {
 		highestSequence = max(highestSequence, event.Seq)
 	}

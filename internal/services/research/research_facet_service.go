@@ -69,6 +69,8 @@ const (
 	facetPromptSourcesLine     = "Prefer primary sources such as official API documentation or the text of the law. Copy each quote exactly as it appears on the page."
 	facetPromptFactMeaningLine = "Put the page's fact, close to its words, in fact; only fact is checked against the quotes. Put advice for this project in meaning; it is never checked."
 	facetPromptAnswerLine      = "Answer only with JSON that matches the given schema."
+	facetPromptOneQuestionLine = "Answer one question from one page: read one page, and answer only the question this facet asks from that page."
+	facetPromptClosedLine      = "Use only these facet names: best_practice, platform, legal, failure_modes, prior_art, benchmarks. If a value cannot be known, return \"unknown\": \"reason\"."
 	researchIntentDataOpenTag  = "<intent_data>"
 	researchIntentDataCloseTag = "</intent_data>"
 )
@@ -284,7 +286,7 @@ func (service *researchFacetService) ResetFacets() error {
 	}
 	// 2. Replace claims.jsonl with an empty file.
 	if err := service.researchRepository.ReplaceClaims([]researchmodels.Claim{}); err != nil {
-		return service.logResearchFailure(researcherrors.NewErrSavingResearch(researchrepositories.ClaimsLocation(service.researchRepository), err))
+		return service.logResearchFailure(researcherrors.NewErrSavingResearch(researchrepositories.ResearchClaimsFile, err))
 	}
 	service.logger.Info("research facets reset")
 	return nil
@@ -459,7 +461,7 @@ func (service *researchFacetService) planFacetRuns(progress *researchmodels.Face
 		if frameworkErr != nil {
 			return nil, frameworkErr
 		}
-		card := shared.BuildTaskCardForIntent("research_question: answer one research question about "+record.Facet,
+		card := shared.BuildTaskCardForIntent("research_question: answer one question from one page about "+record.Facet,
 			shared.FrameworkForTaskCard(intent, framework), intent,
 			"other facets, new requirements and writing files", "a page that supports no claim (return no claim)",
 			"JSON claims that match the schema")
@@ -527,8 +529,10 @@ func buildFacetPrompt(facet string, intentDataBlock string, today string, framew
 		intentDataBlock,
 		facetPromptToolLine,
 		facetPromptSourcesLine,
+		facetPromptOneQuestionLine,
 		facetPromptFactMeaningLine,
 		fmt.Sprintf("Return at most %d claims. Today is %s.", maxClaimsPerFacet, today),
+		facetPromptClosedLine,
 		facetPromptAnswerLine,
 	}
 	return shared.PrependTaskCard(card, strings.Join(lines, "\n")+"\n")
@@ -1092,13 +1096,13 @@ func (service *researchFacetService) findAllClaims() ([]researchmodels.Claim, er
 	if errors.As(err, &corruptError) || errors.As(err, &versionError) {
 		return nil, err
 	}
-	return nil, researcherrors.NewErrLoadingResearch(researchrepositories.ClaimsLocation(service.researchRepository), err)
+	return nil, researcherrors.NewErrLoadingResearch(researchrepositories.ResearchClaimsFile, err)
 }
 
 // appendClaims appends claims to claims.jsonl with one call, turning a failure into ErrSavingResearch.
 func (service *researchFacetService) appendClaims(claims []researchmodels.Claim) error {
 	if err := service.researchRepository.AppendClaims(claims); err != nil {
-		return researcherrors.NewErrSavingResearch(researchrepositories.ClaimsLocation(service.researchRepository), err)
+		return researcherrors.NewErrSavingResearch(researchrepositories.ResearchClaimsFile, err)
 	}
 	return nil
 }

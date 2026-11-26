@@ -351,7 +351,7 @@ func (store *gapRecordingStore) AppendFile(relativePath string, data []byte) err
 func (store *gapRecordingStore) researchWritePaths() []string {
 	paths := []string{}
 	for _, operation := range store.operations {
-		if operation.kind == "write" && strings.HasPrefix(operation.path, "runs/current/work/research/") || operation.path == "research.md" {
+		if operation.kind == "write" && strings.HasPrefix(operation.path, "research/") {
 			paths = append(paths, operation.path)
 		}
 	}
@@ -370,11 +370,10 @@ func (store *gapRecordingStore) indexOf(kind string, path string, text string) i
 
 // gapTestOptions changes how newGapTestHarness builds the service.
 type gapTestOptions struct {
-	skipInit      bool             // no `forge init` first (and so no intake either)
-	skipIntake    bool             // leave intake pending
-	clock         func() time.Time // default testutil.FixedClock()
-	callTimeout   time.Duration
-	researchRunID string // run id of the research repository; empty uses runs/current
+	skipInit    bool             // no `forge init` first (and so no intake either)
+	skipIntake  bool             // leave intake pending
+	clock       func() time.Time // default testutil.FixedClock()
+	callTimeout time.Duration
 	// frameworkChangeService checks the framework; nil skips the check.
 	frameworkChangeService types.FrameworkChangeService
 }
@@ -410,7 +409,7 @@ func newGapTestHarness(t *testing.T, options gapTestOptions) *gapTestHarness {
 	harness := &gapTestHarness{
 		store:              store,
 		phaseService:       &testutil.ContinuedPhasesRecorder{PhaseService: newTestPhaseService(store, clock)},
-		researchRepository: researchrepositories.NewResearchRepository(store, options.researchRunID),
+		researchRepository: researchrepositories.NewResearchRepository(store),
 		core:               &fakeGapCoreAdapter{},
 		intents:            &fakeGapIntentService{intent: gapTestIntent()},
 		profiles:           newFakeGapProfileService(),

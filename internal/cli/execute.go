@@ -81,10 +81,6 @@ func executeRootCommand(ctx context.Context, application *app.App, arguments []s
 	err := rootCommand.ExecuteContext(heartbeatContext)
 	stopHeartbeat()
 	application.PhaseRuns.EndRun(ctx, err)
-	cleanupMessage := application.FinalizeRun(err)
-	if cleanupMessage != "" && !agentcommands.IsInteractiveLaunch(arguments) {
-		_, _ = errorOutput.Write([]byte(cleanupMessage + "\n"))
-	}
 	return err
 }
 

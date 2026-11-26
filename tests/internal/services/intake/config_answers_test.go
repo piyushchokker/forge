@@ -165,19 +165,17 @@ func TestRunIntakeWritesEveryAskedQuestionAndDecisionToConfig(t *testing.T) {
 		t.Fatal("no intent")
 	}
 	config := configProjectOf(t, harness)
-	foundScheduleAnswer := false
-	for _, answer := range config.Answers {
-		if answer.Slot == "schedule" && len(answer.Values) == 1 && answer.Values[0] == "daily 09:00" {
-			foundScheduleAnswer = true
-		}
+	if len(config.Decisions) == 0 {
+		t.Fatal("config decisions = 0, want every asked question recorded")
 	}
-	if !foundScheduleAnswer {
-		t.Fatalf("answers = %+v, want the schedule answer recorded once as an answer", config.Answers)
-	}
+	foundSchedule := false
 	for _, decision := range config.Decisions {
-		if decision.ID == "schedule" {
-			t.Fatalf("decisions = %+v, want no duplicate schedule decision for an answer", config.Decisions)
+		if decision.ID == "schedule" && len(decision.Values) == 1 && decision.Values[0] == "daily 09:00" {
+			foundSchedule = true
 		}
+	}
+	if !foundSchedule {
+		t.Fatalf("decisions = %+v, want the schedule answer recorded", config.Decisions)
 	}
 }
 

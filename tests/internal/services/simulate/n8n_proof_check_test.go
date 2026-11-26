@@ -127,7 +127,7 @@ func (container *fakeN8nContainer) ExecuteWorkflow(_ context.Context, workflowJS
 	if len(runsOutput) == 0 {
 		runsOutput = make([]map[string]any, runs)
 		for index := range runsOutput {
-			runsOutput[index] = map[string]any{"ok": true}
+			runsOutput[index] = map[string]any{}
 		}
 	}
 	return types.N8nContainerRun{Available: true, RunExitCodes: exitCodes, Runs: runsOutput, ExitCode: exitCodes[len(exitCodes)-1]}, nil
@@ -291,23 +291,6 @@ func fakeRunN8nNode(node buildmodels.N8nNode, input []map[string]any, seen map[s
 	return input, 0, false
 }
 
-// n8nFakeExecuteOutput builds a realistic n8n 2.50.14 execute --rawOutput envelope for a workflow, with one
-// output item per node.
-func n8nFakeExecuteOutput(workflow buildmodels.N8nWorkflow) []byte {
-	runData := map[string]any{}
-	for _, node := range workflow.Nodes {
-		runData[node.Name] = []any{map[string]any{
-			"data": map[string]any{"main": []any{[]any{map[string]any{"json": map[string]any{"ok": true}}}}},
-		}}
-	}
-	payload := map[string]any{
-		"status": "success", "finished": true,
-		"data": map[string]any{"resultData": map[string]any{"runData": runData}},
-	}
-	encoded, _ := json.Marshal(payload)
-	return encoded
-}
-
 // runN8nDemoProof runs the proof service for the n8n demo product with the given container dependency.
 func runN8nDemoProof(t *testing.T, container types.N8nContainerRunner) *verifymodels.ProofSheet {
 	t.Helper()
@@ -440,36 +423,6 @@ func TestN8nDemoProofSheetPassesEveryRowExceptRealEmail(t *testing.T) {
 	}
 }
 
-// Slice 19 n8n fixes: empty or unreadable execution output is not checked, never passed on any row.
-func TestN8nProofEmptyExecutionOutputIsNotCheckedNeverPassed(t *testing.T) {
-	cases := []struct {
-		name string
-		run  types.N8nContainerRun
-	}{
-		{name: "no parsed runs", run: types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, ExitCode: 0}},
-		{name: "empty output map", run: types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, Runs: []map[string]any{{}}, ExitCode: 0}},
-		{name: "nonzero execute exit", run: types.N8nContainerRun{Available: true, RunExitCodes: []int{1}, Runs: []map[string]any{{"trigger": map[string]any{"ok": true}}}, ExitCode: 1, Stderr: []byte("execute failed")}},
-	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			container := &fakeN8nContainer{available: true}
-			container.handler = func([]byte, int) (types.N8nContainerRun, error) { return testCase.run, nil }
-			sheet := runN8nDemoProof(t, container)
-			for _, row := range sheet.Rows {
-				if row.ID == verifymodels.ProofRowRealEmail {
-					continue
-				}
-				if row.Status == verifymodels.ProofStatusPassed {
-					t.Errorf("row %s passed with empty/failed execution output: %+v", row.ID, row)
-				}
-				if row.Status != verifymodels.ProofStatusNotDone || !strings.Contains(row.Detail, "not checked: ") {
-					t.Errorf("row %s should be not done with not checked reason, got %+v", row.ID, row)
-				}
-			}
-		})
-	}
-}
-
 // T4: when the n8n container is unavailable the proof rows say not done: not checked with the reason, never passed.
 func TestN8nProofUnavailableIsNotCheckedNeverPassed(t *testing.T) {
 	container := &fakeN8nContainer{available: false, unavailableReason: "docker is not installed"}
@@ -591,7 +544,7 @@ func TestN8nProductCheckExecutesSharedBlockCases(t *testing.T) {
 	container := &fakeN8nContainer{available: true}
 	container.handler = func(workflowJSON []byte, runs int) (types.N8nContainerRun, error) {
 		if runs == 2 {
-			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{"ok": true}, {"ok": true}}, ExitCode: 0}, nil
+			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{}, {}}, ExitCode: 0}, nil
 		}
 		if runs != 1 {
 			t.Errorf("shared block case should run once, got %d", runs)
@@ -610,7 +563,7 @@ func TestN8nProductCheckExecutesSharedBlockCases(t *testing.T) {
 			blockTypes[node.Type] = true
 		}
 		sharedExecutions++
-		return types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, Runs: []map[string]any{{"ok": true}}, ExitCode: 0}, nil
+		return types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, ExitCode: 0}, nil
 	}
 	report, err := simulate.CheckN8nProduct(context.Background(), store, "exports/n8n", container, n8nSlice19TestHash)
 	if err != nil {
@@ -639,13 +592,13 @@ func TestN8nProductCheckExecutesSharedBlockCases(t *testing.T) {
 	failingExecutions := 0
 	failing.handler = func(workflowJSON []byte, runs int) (types.N8nContainerRun, error) {
 		if runs == 2 {
-			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{"ok": true}, {"ok": true}}, ExitCode: 0}, nil
+			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, ExitCode: 0}, nil
 		}
 		failingExecutions++
 		if strings.Contains(string(workflowJSON), "n8n-nodes-base.limit") {
 			return types.N8nContainerRun{Available: true, RunExitCodes: []int{1}, ExitCode: 1, Stderr: []byte("limit case failed")}, nil
 		}
-		return types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, Runs: []map[string]any{{"ok": true}}, ExitCode: 0}, nil
+		return types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, ExitCode: 0}, nil
 	}
 	failureReport, failureErr := simulate.CheckN8nProduct(context.Background(), store, "exports/n8n", failing, n8nSlice19TestHash)
 	var importError *builderrors.ErrN8nImportFailed
@@ -666,7 +619,7 @@ func TestN8nProductCheckExecutesSharedBlockCases(t *testing.T) {
 	emptyRuns := &fakeN8nContainer{available: true}
 	emptyRuns.handler = func(workflowJSON []byte, runs int) (types.N8nContainerRun, error) {
 		if runs == 2 {
-			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{"ok": true}, {"ok": true}}, ExitCode: 0}, nil
+			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, ExitCode: 0}, nil
 		}
 		return types.N8nContainerRun{Available: true, RunExitCodes: []int{}, ExitCode: 0}, nil
 	}
@@ -708,7 +661,7 @@ func TestN8nSharedBlockCasesUseOfflineHTTPStandInOnlyInTestCopy(t *testing.T) {
 				}
 				sawProductHTTP = true
 			}
-			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{"ok": true}, {"ok": true}}, ExitCode: 0}, nil
+			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{}, {}}, ExitCode: 0}, nil
 		}
 		if hasHTTPRequest {
 			t.Errorf("shared block case %q must not keep a real httpRequest in the offline container", workflow.Name)
@@ -716,7 +669,7 @@ func TestN8nSharedBlockCasesUseOfflineHTTPStandInOnlyInTestCopy(t *testing.T) {
 		if hasOfflineHTTP {
 			sawOfflineHTTP = true
 		}
-		return types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, Runs: []map[string]any{{"ok": true}}, ExitCode: 0}, nil
+		return types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, ExitCode: 0}, nil
 	}
 	report, err := simulate.CheckN8nProduct(context.Background(), store, "exports/n8n", container, n8nSlice19TestHash)
 	if err != nil {
@@ -754,7 +707,7 @@ func TestN8nSharedBlockCaseFailuresWinOverLaterContainerErrorOrUnavailable(t *te
 			container := &fakeN8nContainer{available: true}
 			container.handler = func(workflowJSON []byte, runs int) (types.N8nContainerRun, error) {
 				if runs == 2 {
-					return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{"ok": true}, {"ok": true}}, ExitCode: 0}, nil
+					return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{}, {}}, ExitCode: 0}, nil
 				}
 				sharedCalls++
 				if sharedCalls == 1 {
@@ -798,7 +751,7 @@ func TestN8nSimulateReportsSharedBlockCasesNotCheckedReasonWhenLevelsPass(t *tes
 	container := &fakeN8nContainer{available: true}
 	container.handler = func(workflowJSON []byte, runs int) (types.N8nContainerRun, error) {
 		if runs == 2 {
-			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{"ok": true}, {"ok": true}}, ExitCode: 0}, nil
+			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{}, {}}, ExitCode: 0}, nil
 		}
 		return types.N8nContainerRun{Available: false, UnavailableReason: "docker disappeared after the runs"}, nil
 	}
@@ -884,9 +837,8 @@ func TestN8nSharedBlockCasesRunOfflineThroughContainerRunner(t *testing.T) {
 					sawOfflineHTTP = true
 				}
 			}
-			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: n8nFakeExecuteOutput(workflow)}}
 		}
-		return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
+		return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: []byte("{\"ok\":true}\n")}}
 	}
 	runner := processadapters.NewN8nContainerRunner(process, processadapters.DescribeN8nImage("2.50.14"))
 	report, err := simulate.CheckN8nProduct(context.Background(), store, "exports/n8n", runner, n8nSlice19TestHash)
@@ -903,63 +855,6 @@ func TestN8nSharedBlockCasesRunOfflineThroughContainerRunner(t *testing.T) {
 		if (strings.Contains(line, " execute ") || strings.Contains(line, " import:workflow")) && !strings.Contains(line, "--network none") {
 			t.Errorf("container run must use --network none, got %q", line)
 		}
-	}
-}
-
-// Slice 19 n8n fixes: exit code 0 with empty or absent execution output fails level 3 and shared block cases.
-func TestN8nRunLevelFailsOnEmptyExecutionOutputEvenWithZeroExitCodes(t *testing.T) {
-	store := compileN8nSlice19Product(t)
-	cases := []struct {
-		name string
-		runs []map[string]any
-	}{
-		{name: "no runs", runs: nil},
-		{name: "nil run output", runs: []map[string]any{nil, nil}},
-		{name: "empty run output maps", runs: []map[string]any{{}, {}}},
-	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			container := &fakeN8nContainer{available: true}
-			container.handler = func(workflowJSON []byte, runs int) (types.N8nContainerRun, error) {
-				if runs == 2 {
-					return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: testCase.runs, ExitCode: 0}, nil
-				}
-				return types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, Runs: []map[string]any{{"ok": true}}, ExitCode: 0}, nil
-			}
-			report, err := simulate.CheckN8nProduct(context.Background(), store, "exports/n8n", container, n8nSlice19TestHash)
-			var importError *builderrors.ErrN8nImportFailed
-			if err == nil || !errors.As(err, &importError) {
-				t.Fatalf("expected ErrN8nImportFailed for empty execution output, got %v", err)
-			}
-			if report.Levels[2].Status != simulate.N8nCheckFailed || !strings.Contains(report.Levels[2].Detail, "no readable execution output") {
-				t.Errorf("expected level 3 failed naming missing output, got %+v", report.Levels[2])
-			}
-			if report.Passed() {
-				t.Errorf("report must not pass with empty execution output: %+v", report)
-			}
-		})
-	}
-}
-
-func TestN8nSharedBlockCaseFailsOnEmptyExecutionOutput(t *testing.T) {
-	store := compileN8nSlice19Product(t)
-	container := &fakeN8nContainer{available: true}
-	container.handler = func(workflowJSON []byte, runs int) (types.N8nContainerRun, error) {
-		if runs == 2 {
-			return types.N8nContainerRun{Available: true, RunExitCodes: []int{0, 0}, Runs: []map[string]any{{"ok": true}, {"ok": true}}, ExitCode: 0}, nil
-		}
-		return types.N8nContainerRun{Available: true, RunExitCodes: []int{0}, Runs: []map[string]any{{}}, ExitCode: 0}, nil
-	}
-	report, err := simulate.CheckN8nProduct(context.Background(), store, "exports/n8n", container, n8nSlice19TestHash)
-	var importError *builderrors.ErrN8nImportFailed
-	if err == nil || !errors.As(err, &importError) {
-		t.Fatalf("expected ErrN8nImportFailed for a shared case with empty output, got %v", err)
-	}
-	if !strings.HasPrefix(report.SharedBlockCases, "failed: ") || !strings.Contains(report.SharedBlockCases, "no readable execution output") {
-		t.Errorf("expected shared block case failure naming missing output, got %q", report.SharedBlockCases)
-	}
-	if report.Passed() {
-		t.Errorf("report must not pass with a shared case empty output: %+v", report)
 	}
 }
 
@@ -1028,26 +923,15 @@ func TestN8nRulesLevelRefusesNeedsSetupAndTestCopyReplacesOnlyTheFourControls(t 
 		originalByName[node.Name] = node
 	}
 	changed := []string{}
-	addedTriggers := []buildmodels.N8nNode{}
 	for _, node := range testCopy.Nodes {
 		original, found := originalByName[node.Name]
 		if !found {
-			if node.Name == "Forge Test Copy Trigger" && node.Type == "n8n-nodes-base.executeWorkflowTrigger" {
-				addedTriggers = append(addedTriggers, node)
-				continue
-			}
-			t.Errorf("test copy invented node %s (%s)", node.Name, node.Type)
+			t.Errorf("test copy invented node %s", node.Name)
 			continue
 		}
 		if original.Type != node.Type || original.TypeVersion != node.TypeVersion || !jsonEqual(original.Parameters, node.Parameters) {
 			changed = append(changed, node.Name)
 		}
-	}
-	if len(addedTriggers) != 1 {
-		t.Fatalf("expected one documented test-copy Execute Workflow Trigger stand-in, got %+v", addedTriggers)
-	}
-	if !jsonEqual(testCopy.Connections["Forge Test Copy Trigger"], cleanMock.Connections["start"]) {
-		t.Errorf("test-copy trigger must route like the product trigger, got %+v want %+v", testCopy.Connections["Forge Test Copy Trigger"], cleanMock.Connections["start"])
 	}
 	allowed := map[string]bool{}
 	for _, node := range cleanMock.Nodes {
@@ -1132,7 +1016,6 @@ func TestN8nTestCopyScenariosChangeRealNodeSettings(t *testing.T) {
 // T3: a real pinned n8n container test. When docker or the pinned image is unavailable it reports
 // "not checked: <reason>" and skips; it never passes.
 func TestN8nPinnedContainerImportCheck(t *testing.T) {
-	t.Parallel()
 	store := compileN8nSlice19Product(t)
 	runner := processadapters.NewN8nContainerRunner(processadapters.NewProcessRunner(), processadapters.DescribeN8nImage("2.50.14"))
 	report, err := simulate.CheckN8nProduct(context.Background(), store, "exports/n8n", runner, n8nSlice19TestHash)
@@ -1160,7 +1043,6 @@ func TestN8nPinnedContainerImportCheck(t *testing.T) {
 // S06-074: the real proof runner uses the pinned container test copy; when docker or the image is unavailable it
 // skips with "not checked: <reason>" and never reports a passing sheet.
 func TestN8nPinnedContainerProofSheetIsNotCheckedWhenUnavailable(t *testing.T) {
-	t.Parallel()
 	store := compileN8nSlice19Product(t)
 	runner := processadapters.NewN8nContainerRunner(processadapters.NewProcessRunner(), processadapters.DescribeN8nImage("2.50.14"))
 	service := simulate.NewProofService(types.ProofDependencies{

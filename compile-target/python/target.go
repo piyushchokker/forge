@@ -197,11 +197,6 @@ func (target *pythonFamilyTarget) renderEveryFile(spec *designmodels.WorkflowSpe
 		}
 		renderedFiles = append(renderedFiles, nodeFiles...)
 	}
-	setupGuide, err := definitions.SetupGuideFor(spec, target.framework)
-	if err != nil {
-		return nil, err
-	}
-	renderedFiles = append(renderedFiles, types.RenderedFile{Path: definitions.SetupGuideFile, Content: []byte(setupGuide), Source: "generated:" + definitions.SetupGuideFile})
 	return append(renderedFiles, target.staticFiles...), nil
 }
 

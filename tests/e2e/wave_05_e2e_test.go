@@ -147,6 +147,14 @@ func waveFiveBuildDesignScript(t *testing.T, variantCBreaksLint bool) string {
 		}),
 		waveFiveCoreEntry("architect", "design context · run", "context read", "sess-design-base", map[string]any{
 			"blocks": []any{map[string]any{"id": "read_news", "block": "feed.read"}, map[string]any{"id": "log_news", "block": "log.write"}},
+			"plan": []any{
+				map[string]any{"step": "schedule", "serves": []string{"R1"}, "because": "posts the content calendar"},
+				map[string]any{"step": "draft", "serves": []string{"R1", "R3"}, "because": "drafts match the brand voice"},
+				map[string]any{"step": "dedupe", "serves": []string{"R2"}, "because": "no row is posted twice"},
+				map[string]any{"step": "approve", "serves": []string{"R1"}, "because": "a person approves before each write"},
+				map[string]any{"step": "failure_log", "serves": []string{"R2"}, "because": "logs a failed send"},
+			},
+			"conflicts": []any{}, "missing": []any{},
 		}),
 		waveFiveVariantEntry(t, "a", "simplest", "Approve every post", false),
 		waveFiveVariantEntry(t, "b", "cheapest", "Approve every post", false),
@@ -343,9 +351,9 @@ func TestGapsWritesFilesAndDecideAdoptPassesResearch(t *testing.T) {
 
 	waveFiveRunExpecting(t, workingDirectory, environment, 0, "gaps")
 
-	for _, fileName := range []string{"research/reference.json", "research/gaps.json", "research/brief.md"} {
-		if !forgeFileExists(workingDirectory, fileName) {
-			t.Errorf("missing %s", fileName)
+	for _, fileName := range []string{"reference.json", "gaps.json", "brief.md"} {
+		if _, err := os.Stat(filepath.Join(workingDirectory, ".forge", "research", fileName)); err != nil {
+			t.Errorf("missing research/%s: %v", fileName, err)
 		}
 	}
 	answersPath := waveFiveWriteAnswers(t, workingDirectory, "gaps_answers.json", waveFiveGapsAdoptAnswers)
@@ -397,8 +405,8 @@ func TestDesignProposesThreeVariantsAndPicksB(t *testing.T) {
 
 	for _, letter := range []string{"a", "b", "c"} {
 		for _, fileName := range []string{"spec.yaml", "score.json", "review.json", "lint.json", "variant.json"} {
-			if !forgeFileExists(workingDirectory, filepath.Join("variants", letter, fileName)) {
-				t.Errorf("missing variants/%s/%s", letter, fileName)
+			if _, err := os.Stat(filepath.Join(workingDirectory, ".forge", "variants", letter, fileName)); err != nil {
+				t.Errorf("missing variants/%s/%s: %v", letter, fileName, err)
 			}
 		}
 		reviewText := string(readForgeFile(t, workingDirectory, filepath.Join("variants", letter, "review.json")))
@@ -506,8 +514,8 @@ func TestDesignPickRefusesAVariantThatFailedLint(t *testing.T) {
 
 	waveFiveRunExpecting(t, workingDirectory, environment, 0, "design", "--variants", "3", "--no-pick")
 
-	if !forgeFileExists(workingDirectory, filepath.Join("variants", "c", "lint.json")) {
-		t.Errorf("missing variants/c/lint.json")
+	if _, err := os.Stat(filepath.Join(workingDirectory, ".forge", "variants", "c", "lint.json")); err != nil {
+		t.Errorf("missing variants/c/lint.json: %v", err)
 	}
 	waveFiveRunExpecting(t, workingDirectory, environment, 6, "design", "pick", "c")
 	waveFiveRequireNoFile(t, filepath.Join(workingDirectory, ".forge", "spec.yaml"))

@@ -2,7 +2,6 @@ package build
 
 import (
 	"context"
-	"strings"
 
 	compiletarget "harness_cli/compile-target"
 	"harness_cli/internal/apperrors/builderrors"
@@ -56,14 +55,12 @@ func (strategy *agentSDKBuildStrategy) Build(ctx context.Context, publicRun *typ
 		}
 		if environment.Status == types.ProductEnvironmentReady {
 			// The compile load check ran before node_modules existed; a ready environment clears built-not-run.
-			compileResult.Checked = true
 			compileResult.BuiltNotRun = false
 			compileResult.NotRunReason = ""
 		} else {
-			compileResult.Checked = false
 			compileResult.BuiltNotRun = true
-			if !strings.HasPrefix(compileResult.NotRunReason, "not checked: ") {
-				compileResult.NotRunReason = "not checked: " + environment.Reason
+			if compileResult.NotRunReason == "" {
+				compileResult.NotRunReason = environment.Reason
 			}
 		}
 	}
@@ -101,9 +98,8 @@ func (strategy *agentSDKBuildStrategy) Build(ctx context.Context, publicRun *typ
 			return result, buildCancelledWhenContextEnded(ctx, environmentError)
 		}
 		if environment.Status != types.ProductEnvironmentReady {
-			finalCompile.Checked = false
 			finalCompile.BuiltNotRun = true
-			finalCompile.NotRunReason = "not checked: " + environment.Reason
+			finalCompile.NotRunReason = environment.Reason
 		}
 	}
 	result.Export = buildmodels.FrameworkExport{

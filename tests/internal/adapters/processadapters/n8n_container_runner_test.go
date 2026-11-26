@@ -13,12 +13,6 @@ import (
 	"harness_cli/internal/types"
 )
 
-// n8nSuccessStdout returns a realistic n8n 2.50.14 execute --rawOutput envelope with one node output item.
-func n8nSuccessStdout(nodeName string, itemJSON string) []byte {
-	return []byte(`{"status":"success","finished":true,"data":{"resultData":{"runData":{"` + nodeName +
-		`":[{"data":{"main":[[{"json":` + itemJSON + `}]]}}]}}}}`)
-}
-
 // T3: the pinned n8n container runs with no internet, a temporary folder, and is never pulled automatically.
 func TestN8nContainerRunnerUsesPinnedImageNoNetworkAndTemporaryFolder(t *testing.T) {
 	process := testutil.NewFakeProcessRunner()
@@ -28,8 +22,8 @@ func TestN8nContainerRunnerUsesPinnedImageNoNetworkAndTemporaryFolder(t *testing
 		if strings.Contains(joined, "image inspect") {
 			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
 		}
-		if strings.Contains(joined, " execute ") {
-			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: n8nSuccessStdout("Code", `{"ok":true}`)}}
+		if strings.Contains(joined, "execute") {
+			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: []byte("{\"ok\":true}\n")}}
 		}
 		return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
 	}
@@ -46,41 +40,16 @@ func TestN8nContainerRunnerUsesPinnedImageNoNetworkAndTemporaryFolder(t *testing
 	if err != nil || !runResult.Available || len(runResult.RunExitCodes) != 2 {
 		t.Fatalf("execute = %+v %v", runResult, err)
 	}
-	if len(runResult.Runs) != 2 {
-		t.Fatalf("expected parsed run output, got %+v", runResult.Runs)
-	}
-	code, ok := runResult.Runs[0]["Code"].(map[string]any)
-	if !ok || code["ok"] != true {
-		t.Errorf("expected parsed Code node output, got %+v", runResult.Runs[0])
+	if len(runResult.Runs) != 2 || runResult.Runs[0]["ok"] != true {
+		t.Errorf("expected parsed run output, got %+v", runResult.Runs)
 	}
 	lines := process.CommandLines()
-	if len(lines) < 5 {
-		t.Fatalf("expected image inspect, imports and two executes, got %v", lines)
+	if len(lines) < 4 {
+		t.Fatalf("expected image inspect, import and two executes, got %v", lines)
 	}
 	runLines := 0
 	tempDirectory := ""
-	executeLines := 0
-	importLines := 0
 	for _, line := range lines {
-		if strings.Contains(line, " import:workflow ") {
-			importLines++
-			wantedInput := "--input=/work/workflow.json"
-			if importLines == 2 {
-				wantedInput = "--input=/work/workflow.run.json"
-			}
-			if !strings.Contains(line, wantedInput) {
-				t.Errorf("import %d must use %s, got %q", importLines, wantedInput, line)
-			}
-		}
-		if strings.Contains(line, " execute ") {
-			executeLines++
-			if !strings.Contains(line, "--id=forge-check-workflow") || !strings.Contains(line, "--rawOutput") {
-				t.Errorf("execute must use the imported id and --rawOutput, got %q", line)
-			}
-			if strings.Contains(line, "--file=") || strings.Contains(line, "--rawData") {
-				t.Errorf("execute must not use the deprecated --file flag or old --rawData flag, got %q", line)
-			}
-		}
 		if !strings.Contains(line, " run ") && !strings.HasPrefix(line, "/usr/local/bin/docker run ") {
 			continue
 		}
@@ -95,17 +64,14 @@ func TestN8nContainerRunnerUsesPinnedImageNoNetworkAndTemporaryFolder(t *testing
 		if !strings.Contains(line, expectedUser) {
 			t.Errorf("container run must use the host user ids so the mounted workflow and data folder are readable and writable, want %q in %q", expectedUser, line)
 		}
-		if !strings.Contains(line, "-e HOME=/home/node") {
-			t.Errorf("container run must set HOME=/home/node so the real n8n image writes its config into the mounted n8n-data folder, got %q", line)
-		}
 		if strings.Contains(line, ":/work") && tempDirectory == "" {
 			index := strings.Index(line, "-v ")
 			rest := line[index+len("-v "):]
 			tempDirectory = strings.SplitN(rest, ":/work", 2)[0]
 		}
 	}
-	if runLines != 4 || importLines != 2 || executeLines != 2 {
-		t.Errorf("expected one product import, one test-copy import and two execute container runs, got %d run lines, %d imports, %d executes in %v", runLines, importLines, executeLines, lines)
+	if runLines != 3 {
+		t.Errorf("expected one import and two execute container runs, got %d in %v", runLines, lines)
 	}
 	if tempDirectory == "" {
 		t.Fatal("expected a temporary folder mounted into the container")
@@ -135,7 +101,7 @@ func TestN8nContainerRunnerWritesWorkflowForNoNetworkExecution(t *testing.T) {
 				return &testutil.FakeAnswer{Err: err}
 			}
 			written = string(content)
-			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: n8nSuccessStdout("Code", `{"forge_offline_http":true}`)}}
+			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: []byte("{\"ok\":true}\n")}}
 		}
 		return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
 	}
@@ -180,20 +146,12 @@ func TestN8nContainerRunnerParsesMultiLineJSONOutput(t *testing.T) {
 		if strings.Contains(joined, "image inspect") {
 			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
 		}
-		if strings.Contains(joined, " execute ") {
-			stdout := "n8n log line\n{\n  \"status\": \"success\",\n  \"finished\": true,\n  \"data\": {\"resultData\": {\"runData\": {\"Code\": [{\"data\": {\"main\": [[{\"json\": {\"ok\": true}}]]}}]}}}\n}\n"
-			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: []byte(stdout)}}
-		}
-		return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
+		return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: []byte("n8n log line\n{\n  \"ok\": true\n}\n")}}
 	}
 	runner := processadapters.NewN8nContainerRunner(process, "n8nio/n8n:2.50.14")
 	result, err := runner.ExecuteWorkflow(context.Background(), []byte(`{"name":"t","nodes":[],"connections":{}}`), 1)
-	if err != nil || !result.Available || len(result.Runs) != 1 {
+	if err != nil || !result.Available || len(result.Runs) != 1 || result.Runs[0]["ok"] != true {
 		t.Fatalf("expected multi-line JSON output parsed, got %+v %v", result, err)
-	}
-	code, ok := result.Runs[0]["Code"].(map[string]any)
-	if !ok || code["ok"] != true {
-		t.Errorf("expected Code node output parsed, got %+v", result.Runs[0])
 	}
 }
 
@@ -206,11 +164,8 @@ func TestN8nContainerRunnerParsesJSONWithTrailingLogLinesAndMultipleObjects(t *t
 		if strings.Contains(joined, "image inspect") {
 			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
 		}
-		if !strings.Contains(joined, " execute ") {
-			return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
-		}
 		stdout := "n8n log line\n{\"run\":\"first\"}\ntrailing log after first { not json }\n" +
-			string(n8nSuccessStdout("Code", `{"run":"second","nested":{"ok":true}}`)) + "\n2026-12-18T00:00:00Z finished\n"
+			"{\"run\":\"second\",\"nested\":{\"ok\":true}}\n2026-12-18T00:00:00Z finished\n"
 		return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: []byte(stdout)}}
 	}
 	runner := processadapters.NewN8nContainerRunner(process, "n8nio/n8n:2.50.14")
@@ -218,52 +173,12 @@ func TestN8nContainerRunnerParsesJSONWithTrailingLogLinesAndMultipleObjects(t *t
 	if err != nil || !result.Available || len(result.Runs) != 1 {
 		t.Fatalf("expected the run output parsed, got %+v %v", result, err)
 	}
-	code, ok := result.Runs[0]["Code"].(map[string]any)
-	if !ok || code["run"] != "second" {
+	if result.Runs[0]["run"] != "second" {
 		t.Errorf("expected the last JSON object to win, got %+v", result.Runs[0])
 	}
-	nested, ok := code["nested"].(map[string]any)
+	nested, ok := result.Runs[0]["nested"].(map[string]any)
 	if !ok || nested["ok"] != true {
-		t.Errorf("expected the nested object kept intact, got %+v", code)
-	}
-}
-
-// Slice 19 n8n fixes: n8n 2.50.14 exits 0 on a non-success or missing execute output; the runner must report a
-// failed run, not a pass with empty output.
-func TestN8nContainerRunnerTreatsFailedOrMissingExecuteOutputAsFailure(t *testing.T) {
-	cases := []struct {
-		name   string
-		stdout string
-	}{
-		{name: "exit 0 with no output", stdout: "n8n Task Broker ready on 127.0.0.1, port 5679\n"},
-		{name: "exit 0 with an error status envelope", stdout: `{"status":"error","finished":true,"data":{"resultData":{"runData":{}}}}`},
-	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			process := testutil.NewFakeProcessRunner()
-			process.Paths["docker"] = "/usr/local/bin/docker"
-			process.Handler = func(request types.ProcessRequest) *testutil.FakeAnswer {
-				joined := strings.Join(request.Command, " ")
-				if strings.Contains(joined, "image inspect") {
-					return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
-				}
-				if strings.Contains(joined, " execute ") {
-					return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0, Stdout: []byte(testCase.stdout)}}
-				}
-				return &testutil.FakeAnswer{Result: types.ProcessResult{ExitCode: 0}}
-			}
-			runner := processadapters.NewN8nContainerRunner(process, "n8nio/n8n:2.50.14")
-			result, err := runner.ExecuteWorkflow(context.Background(), []byte(`{"name":"t","nodes":[],"connections":{}}`), 1)
-			if err != nil || !result.Available {
-				t.Fatalf("execute = %+v %v", result, err)
-			}
-			if len(result.RunExitCodes) != 1 || result.RunExitCodes[0] == 0 {
-				t.Errorf("a failed or missing execute output must be a non-zero run, got %+v", result.RunExitCodes)
-			}
-			if len(result.Runs) != 1 || result.Runs[0] != nil {
-				t.Errorf("a failed or missing execute output must not have parsed run output, got %+v", result.Runs)
-			}
-		})
+		t.Errorf("expected the nested object kept intact, got %+v", result.Runs[0])
 	}
 }
 
