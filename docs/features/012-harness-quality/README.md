@@ -175,7 +175,7 @@ Each spec ends with its own question and a suggested answer.
   framework pauses, counts tokens and returns results must be confirmed with the pinned version.
 - Whether the Agent SDK and OpenRouter pass a thinking level on to Qwen. S09 starts with a small test.
 - How much of the output was thinking. Forge did not record it; the numbers in S09 are an estimate.
-- Whether the Agent SDK allows Forge's own `read_page` tool together with the gate (S10). **Slice 28:** both pinned SDKs expose in-process custom MCP tools (`tool`/`createSdkMcpServer`) and the PreToolUse hook covers MCP tools; Forge registers `read_page`/`search_web` with a `tool.call` bridge, normalizes `mcp__forge__*` in the gate, and records `sdk_web_fallback` when a host lacks custom tools. A live SDK run remains unproven offline.
+- Whether the Agent SDK allows Forge's own `read_page` tool together with the gate (S10).
 - The real OpenRouter cost, and the exact cause of the 12-minute gap (calculated from saved files).
 - Installing CrewAI with Python 3.12 was tried in a separate test folder, but the download was too slow to finish (about
   5 KB per second). Python 3.12 itself was found on this computer through `uv`. The version limits come from PyPI.
@@ -190,3 +190,7 @@ Each spec ends with its own question and a suggested answer.
 ## Data migrations
 
 Slice 13 changed `research/claims.jsonl` claims from schema version 1 (`claim`) to version 2 (`fact` and `meaning`). Older claims and staged `research/facet_outputs/*.json` files (version 1) are upgraded when loaded by `internal/migrations` (`UpgradeClaims`, `UpgradeFacetOutput`); staged facet outputs are now schema version 2. Fixtures live in `tests/fixtures/claims_v1.json` and `tests/fixtures/facet_output_v1.json`.
+
+## Slice 30 notes
+
+Slice 30 (help small models succeed) added the per-job models block, failure diagnosis/repair loop, builder problem hints and hiding-error checks, prompt size limits and the `Reviews: Codex` start line; see `slices/30-help-small-models.md`. Live 80% bench repair proof is `NOT_RUN` (owner runs the ten bench requests and checks `failed_steps_repaired_without_person`).

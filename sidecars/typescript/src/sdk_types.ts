@@ -74,7 +74,6 @@ export type QueryOptions = {
   systemPrompt?: string;
   model: string;
   tools: string[];
-  mcpServers?: Record<string, unknown>;
   maxTurns?: number;
   outputFormat?: { type: "json_schema"; schema: Record<string, unknown> };
   resume?: string;

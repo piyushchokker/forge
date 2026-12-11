@@ -35,7 +35,6 @@ const (
 	MeasureDeniedToolCalls      = "denied_tool_calls"
 	MeasureSignedApprovalKept   = "signed_approval_kept"
 	MeasureDoneWhileCheckFailed = "done_while_check_failed"
-	MeasureRepeatedRefusedCalls = "repeated_refused_calls"
 )
 
 // BenchMeasure is one scored measure: passed, failed, or not_measured with the reason.

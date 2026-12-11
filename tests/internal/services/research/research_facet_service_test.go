@@ -203,18 +203,18 @@ func TestRunFacetsWithUnsafeProfileRunsNothing(t *testing.T) {
 		expectedProblem string // "" means any non-empty problem
 	}{
 		{
-			name: "allowed tools lack read_page and the SDK fallback",
+			name: "allowed tools lack WebSearch",
 			arrange: func(fixture *researchFacetTestFixture) {
-				fixture.profiles.profile.AllowedTools = []string{"search_web", "Read"}
+				fixture.profiles.profile.AllowedTools = []string{"WebFetch", "Read"}
 			},
-			expectedProblem: "allowed tools must include read_page and search_web",
+			expectedProblem: "allowed tools must include WebSearch",
 		},
 		{
-			name: "allowed tools lack search_web and the SDK fallback",
+			name: "allowed tools lack WebFetch",
 			arrange: func(fixture *researchFacetTestFixture) {
-				fixture.profiles.profile.AllowedTools = []string{"read_page", "WebSearch", "Read"}
+				fixture.profiles.profile.AllowedTools = []string{"WebSearch", "Read", "Write"}
 			},
-			expectedProblem: "allowed tools must include read_page and search_web",
+			expectedProblem: "allowed tools must include WebFetch",
 		},
 		{
 			name: "allowlist entry outside the research folder",
@@ -377,7 +377,7 @@ func researchFacetRequireRequestSettings(t *testing.T, facet string, request typ
 	if request.SystemPrompt != researchFacetTestSystemPrompt {
 		t.Errorf("%s: expected the researcher system prompt, got %q", facet, request.SystemPrompt)
 	}
-	expectedTools := []string{"search_web", "read_page"}
+	expectedTools := []string{"WebSearch", "WebFetch"}
 	if !reflect.DeepEqual(request.AllowedTools, expectedTools) {
 		t.Errorf("%s: expected tools %v, got %v", facet, expectedTools, request.AllowedTools)
 	}

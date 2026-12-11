@@ -139,7 +139,6 @@ def build_host_services(agent_sdk: AgentSdk | None, logger: logging.Logger, host
         ask_forge=host.ask_forge,
         send_notification=host.send_notification,
         running_runs={},
-        reject_run_requests=host.reject_pending_answers_for_run,
     )
 
 

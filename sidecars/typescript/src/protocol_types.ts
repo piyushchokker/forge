@@ -10,7 +10,6 @@ export type HelloResult = {
   language: "typescript";
   sdk_version: string;
   capabilities: string[];
-  custom_tools?: boolean;
   unavailable?: { code: "sdk_not_installed" | "sdk_incomplete" };
 };
 

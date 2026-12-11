@@ -347,8 +347,7 @@ func (toolbox *Toolbox) RunResearch(ctx context.Context, arguments json.RawMessa
 	}
 
 	// 4. Run the facets not finished yet (none when all are done, so a retry costs no researcher call).
-	if err := research.RunFocusedOrFacets(shared.WithPersonRequest(ctx, prompteradapters.AsksPerson(prompter)),
-		toolbox.dependencies.FocusedResearcherService, toolbox.dependencies.ResearchFacetService, intent); err != nil {
+	if _, err := toolbox.dependencies.ResearchFacetService.RunFacets(shared.WithPersonRequest(ctx, prompteradapters.AsksPerson(prompter)), intent); err != nil {
 		return nil, agenterrors.NewErrResearchStepFailed(false, 0, researchStepFacets, RetryFacetsAdvice, err)
 	}
 

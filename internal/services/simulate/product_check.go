@@ -304,13 +304,8 @@ func productFileHasSecret(filePath string, text string, content []byte, scanner 
 	return false
 }
 
-// productRuntimeFile reports whether a file is Forge's generated runtime library or entry wrapper, not workflow
-// content. Generated entry files such as orchestrator.py legitimately name variables like api_key.
+// productRuntimeFile reports whether a file is Forge's generated runtime library, not workflow content.
 func productRuntimeFile(filePath string) bool {
-	switch path.Base(filePath) {
-	case "orchestrator.py", "main.py", "main.ts":
-		return true
-	}
 	for _, segment := range strings.Split(path.Clean(filePath), "/") {
 		if segment == "runtime" || segment == "forge" || segment == "forge_runtime" {
 			return true

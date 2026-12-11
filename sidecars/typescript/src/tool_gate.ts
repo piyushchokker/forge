@@ -175,11 +175,8 @@ function abortDenyReason(abortReason: unknown): string {
 
 // gateErrorReason explains a deny caused by an error response ("gate error <code>: <message>").
 function gateErrorReason(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  if (message.startsWith("gate timeout after ")) {
-    return message;
-  }
   const code = isPlainObject(error) && typeof error.code === "number" ? error.code : errorCodeInternal;
+  const message = error instanceof Error ? error.message : String(error);
   return `gate error ${code}: ${message}`;
 }
 
