@@ -135,8 +135,7 @@ func BuildTaskCardForIntent(task string, framework string, intent *intakemodels.
 	return BuildTaskCard(input)
 }
 
-// PrependTaskCard puts a task card before one prompt with exactly one blank line between them. The task line
-// stays the first and last line of the whole prompt (S07 step 7).
+// PrependTaskCard puts a task card before one prompt with exactly one blank line between them.
 func PrependTaskCard(card string, prompt string) string {
 	if strings.TrimSpace(card) == "" {
 		return prompt
@@ -144,13 +143,7 @@ func PrependTaskCard(card string, prompt string) string {
 	if strings.TrimSpace(prompt) == "" {
 		return card
 	}
-	taskLine := strings.SplitN(strings.TrimSpace(card), "\n", 2)[0]
-	body := strings.TrimRight(strings.TrimLeft(prompt, "\n"), "\n")
-	combined := strings.TrimRight(card, "\n") + "\n\n" + body
-	if !strings.HasSuffix(combined, "\n"+taskLine) {
-		combined += "\n\n" + taskLine
-	}
-	return combined + "\n"
+	return strings.TrimRight(card, "\n") + "\n\n" + strings.TrimLeft(prompt, "\n")
 }
 
 // JudgeCallPrompt builds the task card and the fixed thinking level of one judge call from an optional intent

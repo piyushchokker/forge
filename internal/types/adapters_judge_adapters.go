@@ -66,7 +66,6 @@ const (
 	ModelRoleBuildNode      = "build_node"
 	ModelRoleFrameworkPort  = "framework_port"
 	ModelRoleFixLoop        = "fix_loop"
-	ModelRoleBuildCause     = "build_cause"
 	ModelRoleUpdate         = "update_architect"
 	ModelRoleChat           = "chat_agent"
 )

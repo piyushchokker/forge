@@ -243,7 +243,6 @@ func TestRunFixLoopRepairsAFailingNodeAndRerunsTheFailedLayerThenTheFullRequest(
 	expectedPrompt := build.BuildNodePrompt(types.NodePromptInput{
 		Node: fixLoopSpecNode(t, spec, "draft"), Spec: spec, Intent: fixture.intentService.intent,
 		CurrentBody: fixLoopStartBody, CurrentPrompt: fixLoopStartPrompt, EarlierFailures: fixLoopDraftEvidence(fixLoopDraftMessage),
-		Repair: true,
 	})
 	expectedBuilderRequest := types.AgentRunRequest{
 		RunID:              "run-20261128T090000-0a1b2c",
@@ -253,7 +252,6 @@ func TestRunFixLoopRepairsAFailingNodeAndRerunsTheFailedLayerThenTheFullRequest(
 		Model:              "claude-opus-5-5",
 		AllowedTools:       []string{"Read"},
 		WriteAllowlist:     []string{"prompts/draft.md", "src/nodes/draft/body.ts"},
-		ReadAllowlist:      []string{"prompts/draft.md", "src/nodes/draft/body.ts"},
 		MaxTurns:           8,
 		TokenBudget:        200000,
 		OutputSchemaJSON:   assets.NodeBodySchemaJSON,

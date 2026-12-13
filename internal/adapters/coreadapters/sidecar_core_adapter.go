@@ -76,7 +76,6 @@ type sidecarCoreAdapter struct {
 type activeRun struct {
 	runID, phase, profileName string
 	allowedTools              []string
-	readAllowlist             []string
 	wantsStructuredOutput     bool // the run sent an output schema
 	budget                    types.ToolCallBudget
 	toolExecutor              types.AgentToolExecutor
@@ -349,7 +348,6 @@ func newActiveRun(callContext context.Context, request types.AgentRunRequest, si
 		phase:                 phaseForProfile(request.ProfileName),
 		profileName:           request.ProfileName,
 		allowedTools:          request.AllowedTools,
-		readAllowlist:         request.ReadAllowlist,
 		wantsStructuredOutput: len(request.OutputSchemaJSON) > 0,
 		budget:                request.ToolBudget,
 		toolExecutor:          request.ToolExecutor,
@@ -883,13 +881,12 @@ func (adapter *sidecarCoreAdapter) decideForRun(run *activeRun, gateParams gateR
 		return denyDecision(sharedmodels.RuleGateMisconfigured, gateMisconfiguredReason), nil
 	}
 	decision := adapter.decider.DecideToolCall(sharedmodels.ToolCallRequest{
-		Phase:         run.phase,
-		ProfileName:   run.profileName,
-		ToolName:      gateParams.ToolName,
-		InputJSON:     gateParams.InputJSON,
-		TargetPath:    gateParams.TargetPath,
-		EffectClass:   gateParams.EffectClass,
-		ReadAllowlist: run.readAllowlist,
+		Phase:       run.phase,
+		ProfileName: run.profileName,
+		ToolName:    gateParams.ToolName,
+		InputJSON:   gateParams.InputJSON,
+		TargetPath:  gateParams.TargetPath,
+		EffectClass: gateParams.EffectClass,
 	})
 	if decision.Capture {
 		decision.Allow = false

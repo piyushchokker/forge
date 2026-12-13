@@ -12,7 +12,6 @@ import (
 
 	"harness_cli/internal/models/buildmodels"
 	"harness_cli/internal/models/designmodels"
-	"harness_cli/internal/services/shared"
 )
 
 // pythonBodyDecodeProblemPrefix starts the problem text of an answer that is not the python_body object.
@@ -33,11 +32,10 @@ var (
 
 // pythonBodyAnswerFields is the answer as decoded. Pointers tell a missing field (or null) from an empty string.
 type pythonBodyAnswerFields struct {
-	NodeID   *string                   `json:"node_id"`
-	BodyPy   *string                   `json:"body_py"`
-	PromptMD *string                   `json:"prompt_md"`
-	Notes    *string                   `json:"notes"`
-	Problems []buildmodels.NodeProblem `json:"problems,omitempty"`
+	NodeID   *string `json:"node_id"`
+	BodyPy   *string `json:"body_py"`
+	PromptMD *string `json:"prompt_md"`
+	Notes    *string `json:"notes"`
 }
 
 // ParsePythonBodyOutput decodes the builder's port answer and checks it. The error is the problem text the retry quotes.
@@ -54,10 +52,7 @@ func ParsePythonBodyOutput(raw json.RawMessage, node designmodels.SpecNode) (bui
 	if fields.NodeID == nil || fields.BodyPy == nil || fields.Notes == nil {
 		return buildmodels.PythonBodyOutput{}, errors.New(pythonBodyDecodeProblemPrefix + "node_id, body_py and notes are all required")
 	}
-	if problem := nodeProblemsProblem(fields.Problems); problem != "" {
-		return buildmodels.PythonBodyOutput{}, errors.New(problem)
-	}
-	output := buildmodels.PythonBodyOutput{NodeID: *fields.NodeID, BodyPy: *fields.BodyPy, Notes: *fields.Notes, Problems: fields.Problems}
+	output := buildmodels.PythonBodyOutput{NodeID: *fields.NodeID, BodyPy: *fields.BodyPy, Notes: *fields.Notes}
 	if fields.PromptMD != nil {
 		output.PromptMD = *fields.PromptMD
 	}
@@ -71,7 +66,7 @@ func ParsePythonBodyOutput(raw json.RawMessage, node designmodels.SpecNode) (bui
 // are the same table as the TypeScript answer checks.
 func pythonBodyAnswerProblem(output buildmodels.PythonBodyOutput, node designmodels.SpecNode) string {
 	if output.NodeID != node.ID {
-		return shared.WrongShapeProblem("node_id", fmt.Sprintf("must be %q, got %q", node.ID, output.NodeID))
+		return fmt.Sprintf("node_id must be %q, got %q", node.ID, output.NodeID)
 	}
 	if strings.TrimSpace(output.BodyPy) == "" {
 		return "body_py is empty"
